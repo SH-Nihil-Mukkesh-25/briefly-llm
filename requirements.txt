@@ -1,0 +1,15 @@
+requests
+beautifulsoup4
+playwright
+readability-lxml
+lxml
+langchain
+langchain-text-splitters
+langchain-core
+langchain-google-genai
+tenacity
+faiss-cpu
+numpy
+streamlit
+python-dotenv
+tiktoken
