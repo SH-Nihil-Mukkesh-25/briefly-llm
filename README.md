@@ -4,6 +4,8 @@ A flexible Retrieval-Augmented Generation (RAG) pipeline and interactive Streaml
 
 ## 🏗 Modular Architecture
 
+![Architecture Diagram](assets/Architecture.png)
+
 The repository breaks the RAG indexing and retrieval system down into decoupled nodes, allowing you to swap out core components easily. 
 
 1. **`ingestion.py` (The Scraper)**: Extracts pure article text. Initially uses standard `requests` for fast fetching but intentionally degrades to headless Chromium browsers (via `Playwright`) if a page fundamentally relies on JavaScript execution. Filters out ads, navbars, and headers using `readability-lxml`.
