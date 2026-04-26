@@ -1,51 +1,94 @@
- # Briefly LLM - RAG Article Assistant 📖
+# Briefly LLM: 3-Phase RAG + Timeline Pipeline
 
-A flexible Retrieval-Augmented Generation (RAG) pipeline and interactive Streamlit application designed for scraping, ingesting, and answering complex context queries across multiple internet articles using Google's Gemini models.
+This project implements an end-to-end research pipeline:
 
-## 🏗 Modular Architecture
+- **Phase 1 - RAG Pipeline**: ingest URLs, clean text, chunk content, generate embeddings, retrieve context, answer questions.
+- **Phase 2 - Temporal Event Extraction**: extract structured events from retrieved context (`who`, `what`, `when`, `where`, `how`).
+- **Phase 3 - Temporal Ordering**: sort extracted events chronologically and assign temporal relations (`before`, `after`, `during`, `subsequent`).
 
-![Architecture Diagram](assets/Architecture.png)
+The app is built with **Streamlit** and uses **Google Gemini** for generation + extraction.
 
-The repository breaks the RAG indexing and retrieval system down into decoupled nodes, allowing you to swap out core components easily. 
+## Project Structure
 
-1. **`ingestion.py` (The Scraper)**: Extracts pure article text. Initially uses standard `requests` for fast fetching but intentionally degrades to headless Chromium browsers (via `Playwright`) if a page fundamentally relies on JavaScript execution. Filters out ads, navbars, and headers using `readability-lxml`.
-2. **`chunking.py` (The Tokenizer)**: Enforces sensible constraints to fit textual contexts into an LLM context-window safely. Utilizing `RecursiveCharacterTextSplitter`, you obtain token-bound ~800 string partitions overlapping each other cleanly by 150 token seams.
-3. **`embeddings.py` (The Embedder)**: Marshals chunk payloads out via Langchain using resilient HTTP methods. Uses exponential retry wrappers from the `tenacity` library to beat networking issues and transient `429/500` API errors natively.
-4. **`vector_store.py` (The DB)**: Binds textual context map associations parallelly alongside computationally optimal `faiss-cpu` localized indices. 
-5. **`app.py` & `rag_pipeline.py` (The Application)**: The interactive Streamlit orchestrator logic bridging dynamic searches, UI state, and LLM generative extraction. 
+- `app.py` - Streamlit UI and orchestration
+- `ingestion.py` - URL fetching, readability extraction, JS fallback with Playwright
+- `chunking.py` - text chunking for retrieval
+- `embeddings.py` - Gemini embedding generation
+- `vector_store.py` - in-memory vector index and semantic search
+- `rag_pipeline.py` - QA generation and timeline generation entry points
+- `temporal_extraction.py` - Phase 2 structured event extraction
+- `temporal_ordering.py` - Phase 3 ordering and temporal relation inference
 
-## 🚀 Getting Started
+## Requirements
 
-### Prerequisites
-- A local python environment (Python 3.9+)
-- A [Google Gemini API Key](https://aistudio.google.com/)
+- Python 3.9+
+- Google Gemini API key
 
-### Installation 
+Install dependencies:
 
-1. Install project dependencies:
-   ```bash
-   pip install -r requirements.txt
-   ```
+```bash
+pip install -r requirements.txt
+```
 
-2. Download Playwright libraries for dynamically rendered UI scraping:
-   ```bash
-   playwright install chromium
-   ```
+Install browser runtime for JS-heavy pages:
 
-3. Configure your API secrets. Populate your `.env` file at the root of the project to match the keys required:
-   ```env
-   GOOGLE_API_KEY="your_api_key_here"
-   ```
+```bash
+playwright install chromium
+```
 
-### Execution
+Create `.env` in project root:
 
-Launch the native Streamlit application wrapper by dialing:
+```env
+GOOGLE_API_KEY="your_api_key_here"
+```
+
+## Run the App
+
 ```bash
 streamlit run app.py
 ```
-And navigate to your local loopback address provided in your terminal (usually `http://localhost:8501`).
 
-## 💡 Key Features
-- **Attribution & Transparency**: The LLM output prompts are explicitly grounded to answer *only* from the text fetched; Streamlit dynamically maps these inferences to the correct URL citations.
-- **Fail-Safe Fallbacks**: React, Angular, and JS-injected payload walls block standard HTTP scraper hooks; occasionally booting Playwright ensures you rarely miss content ingestion.
-- **Batched Processing**: `embeddings.py` seamlessly fragments list capacities into arrays preventing throughput API overload errors from Gemini embedding networks.
+## How to Use
+
+### Step 1: Ingest URLs (Phase 1)
+
+1. Paste one URL per line.
+2. Click **Ingest**.
+3. Wait for chunking + embedding to complete.
+
+### Step 2: Ask RAG Questions (Phase 1)
+
+1. Enter a question.
+2. Click **Get Answer**.
+3. Review generated answer + sources.
+
+### Step 3: Generate Timeline (Phase 2 + 3)
+
+1. Enter a timeline-focused query (example: `Build timeline of attacks and response actions`).
+2. Click **Generate Timeline**.
+3. Review:
+   - extracted event records
+   - chronological ordering
+   - inferred temporal relation per event
+   - source links
+
+## Timeline Output Fields
+
+Each timeline row contains:
+
+- `order` - chronological position
+- `actor` - who performed the action
+- `action` - what happened
+- `timestamp` - original time mention from source text
+- `normalized_timestamp` - parsed ISO timestamp when possible
+- `location` - where event occurred
+- `method` - how it occurred
+- `temporal_relation` - relation to prior event
+- `evidence` - supporting text snippet
+- `source_url` - originating URL
+
+## Notes
+
+- Timeline quality depends on source article quality and timestamp clarity.
+- Events without parseable timestamps are placed after timestamped events.
+- The system never intentionally fabricates events; extraction is constrained to retrieved context.

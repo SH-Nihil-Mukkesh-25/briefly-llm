@@ -2,8 +2,8 @@
 Main application entry point via Streamlit.
 """
 
-import streamlit as st
 import logging
+import streamlit as st
 from dotenv import load_dotenv
 
 # Load environment variables (like GOOGLE_API_KEY) from .env file
@@ -70,8 +70,11 @@ def handle_ingestion_pipeline(urls: list[str]):
 # ==========================================
 # App UI Layout
 # ==========================================
-st.title("📖 RAG Article Assistant")
-st.markdown("Load articles from the web and interactively ask questions about them using Google Gemini.", unsafe_allow_html=True)
+st.title("📖 RAG + Timeline Assistant")
+st.markdown(
+    "Load articles, ask RAG questions, and generate a temporal event timeline.",
+    unsafe_allow_html=True,
+)
 
 # SECTION 1: URL Ingestion
 with st.container():
@@ -131,3 +134,44 @@ with st.container():
                 except Exception as e:
                     st.error(f"Error during generative response: {str(e)}")
                     logging.exception("QA runtime error.")
+
+st.divider()
+
+# SECTION 3: Temporal Event Extraction + Ordering
+with st.container():
+    st.subheader("3. Timeline Extraction (Phase 2 + 3)", anchor=False)
+    timeline_query = st.text_input(
+        "Enter a timeline-focused query:",
+        placeholder="Example: Build a timeline of major incidents and responses.",
+    )
+
+    timeline_disabled = st.session_state.ingested_count == 0
+    if st.button("Generate Timeline", disabled=timeline_disabled):
+        if not timeline_query.strip():
+            st.warning("Please enter a timeline query.")
+        else:
+            with st.spinner("Extracting events and ordering them chronologically..."):
+                try:
+                    _, _, pipeline = get_or_create_components()
+                    timeline_result = pipeline.generate_timeline(timeline_query)
+                    st.info(timeline_result.get("message", "Timeline generation complete."))
+
+                    events = timeline_result.get("events", [])
+                    if not events:
+                        st.warning("No events found for the given query.")
+                    else:
+                        st.markdown("### Ordered Events")
+                        st.dataframe(
+                            events,
+                            use_container_width=True,
+                            hide_index=True,
+                        )
+
+                    sources = timeline_result.get("sources", [])
+                    if sources:
+                        st.markdown("### Timeline Sources")
+                        for idx, source in enumerate(sources, start=1):
+                            st.markdown(f"{idx}. [{source}]({source})")
+                except Exception as e:
+                    st.error(f"Error during timeline generation: {str(e)}")
+                    logging.exception("Timeline runtime error.")
