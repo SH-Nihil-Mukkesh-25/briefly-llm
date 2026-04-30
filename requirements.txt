@@ -13,3 +13,4 @@ numpy
 streamlit
 python-dotenv
 tiktoken
+python-dateutil
