@@ -79,7 +79,7 @@ Each timeline row contains:
 - `order` - chronological position
 - `actor` - who performed the action
 - `action` - what happened
-- `timestamp` - original time mention from source text
+- `timestamp` - original time mention from source texts
 - `normalized_timestamp` - parsed ISO timestamp when possible
 - `location` - where event occurred
 - `method` - how it occurred
