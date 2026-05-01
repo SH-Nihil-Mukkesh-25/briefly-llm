@@ -14,3 +14,4 @@ streamlit
 python-dotenv
 tiktoken
 python-dateutil
+neo4j
