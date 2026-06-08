@@ -3,6 +3,7 @@ requests
 trafilatura
 geopy
 python-dateutil
+lxml_html_clean
 
 # ── Data Science ───────────────────────────────────────────────────────────────
 pandas
@@ -16,6 +17,10 @@ nltk
 torch
 transformers
 sentence-transformers
+
+# ── Temporal Graph ─────────────────────────────────────────────────────────────
+networkx
+neo4j
 
 # ── Utilities ──────────────────────────────────────────────────────────────────
 langdetect

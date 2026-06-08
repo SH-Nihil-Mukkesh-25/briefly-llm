@@ -1,6 +1,11 @@
 import spacy
 
-nlp = spacy.load("en_core_web_sm")
+try:
+    _nlp = spacy.load("en_core_web_sm")
+    _SPACY_AVAILABLE = True
+except Exception:
+    _nlp = None
+    _SPACY_AVAILABLE = False
 
 
 class TemporalExtractor:
@@ -8,7 +13,13 @@ class TemporalExtractor:
     @staticmethod
     def extract_dates(text):
 
-        doc = nlp(text)
+        if not _SPACY_AVAILABLE or _nlp is None:
+            return []
+
+        if not text or not text.strip():
+            return []
+
+        doc = _nlp(text)
 
         dates = []
 

@@ -155,7 +155,7 @@ python -m spacy download en_core_web_sm
 
 ### Full End-to-End Pipeline
 
-Fetches news, processes all stages, and writes structured output to `outputs/full_pipeline.jsonl`:
+Fetches news, processes all stages, and writes structured output to `outputs/full_pipeline.jsonl` (and a graph-ready alias `outputs/events.jsonl`):
 
 ```bash
 python run_full_pipeline.py
@@ -201,7 +201,7 @@ ALL 12 TESTS PASSED! Your data pipeline & SLM extraction modules are fully funct
 
 ## Output Format
 
-Each record in `outputs/full_pipeline.jsonl` has the following schema:
+Each record in `outputs/full_pipeline.jsonl` (and `outputs/events.jsonl`) has the following schema:
 
 ```json
 {
@@ -236,6 +236,29 @@ Each record in `outputs/full_pipeline.jsonl` has the following schema:
   "context_embeddings": [[0.028, 0.007, "..."]]
 }
 ```
+
+---
+
+## Temporal Graph (NetworkX + Neo4j)
+
+After `run_full_pipeline.py` produces `outputs/events.jsonl`, build the temporal graph:
+
+```bash
+# NetworkX only (working graph + JSON export)
+python temporal_graph/run_graph_pipeline.py
+
+# NetworkX + Neo4j persistence
+set NEO4J_PASSWORD=your_password
+python temporal_graph/run_graph_pipeline.py --export_neo4j
+```
+
+**Graph schema**
+
+| Node labels | Edge types |
+|---|---|
+| `:Event`, `:Entity:Location`, `:Entity:Organization`, `:Entity:Person`, `:Time` | `HAS_LOCATION`, `HAS_ORGANIZATION`, `HAS_PERSON`, `BEFORE`, `AFTER`, `SIMILAR`, `OCCURS_AT` |
+
+NetworkX JSON is written to `outputs/nx_temporal_event_graph.json`.
 
 ---
 
