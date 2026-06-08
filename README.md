@@ -250,6 +250,12 @@ python temporal_graph/run_graph_pipeline.py
 # NetworkX + Neo4j persistence
 set NEO4J_PASSWORD=your_password
 python temporal_graph/run_graph_pipeline.py --export_neo4j
+
+# NetworkX + BEFORE/AFTER GNN training
+python temporal_graph/run_graph_pipeline.py --train_gnn
+
+# GNN only
+python temporal_graph/gnn_temporal_link_predictor.py --events_path outputs/events.jsonl
 ```
 
 **Graph schema**
@@ -259,6 +265,25 @@ python temporal_graph/run_graph_pipeline.py --export_neo4j
 | `:Event`, `:Entity:Location`, `:Entity:Organization`, `:Entity:Person`, `:Time` | `HAS_LOCATION`, `HAS_ORGANIZATION`, `HAS_PERSON`, `BEFORE`, `AFTER`, `SIMILAR`, `OCCURS_AT` |
 
 NetworkX JSON is written to `outputs/nx_temporal_event_graph.json`.
+
+**GNN temporal link prediction**
+
+The GNN learns directed temporal relations between event nodes:
+
+| Class | Meaning |
+|---|---|
+| `BEFORE` | Source event happens before target event |
+| `AFTER` | Source event happens after target event |
+| `NO_REL` | No temporal link is observed for the pair |
+
+The trainer uses event context embeddings from the SLM pipeline, normalized event time, event type, trigger features, and graph neighborhood aggregation over non-temporal context edges. `BEFORE` / `AFTER` edges are kept as prediction labels and are excluded from message passing to avoid label leakage.
+
+Outputs:
+
+| File | Purpose |
+|---|---|
+| `outputs/gnn_temporal_link_predictor.pt` | Saved PyTorch model checkpoint |
+| `outputs/gnn_temporal_link_metrics.json` | Accuracy, macro-F1, and per-class precision/recall/F1 |
 
 ---
 

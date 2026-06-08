@@ -16,6 +16,10 @@ if ROOT_DIR not in sys.path:
     sys.path.append(ROOT_DIR)
 
 from temporal_graph.neo4j_exporter import export_to_neo4j
+from temporal_graph.gnn_temporal_link_predictor import (
+    GNNTrainingConfig,
+    train_temporal_link_predictor,
+)
 from temporal_graph.temporal_event_graph_builder import (
     build_temporal_event_graph,
     export_nx_to_json,
@@ -42,6 +46,23 @@ def main() -> None:
     parser.add_argument("--similarity_top_k", type=int, default=3)
     parser.add_argument("--similarity_threshold", type=float, default=0.6)
     parser.add_argument("--max_events", type=int, default=None)
+    parser.add_argument(
+        "--train_gnn",
+        action="store_true",
+        help="Train BEFORE/AFTER temporal link prediction GNN after graph build",
+    )
+    parser.add_argument(
+        "--gnn_model_out",
+        type=str,
+        default="outputs/gnn_temporal_link_predictor.pt",
+    )
+    parser.add_argument(
+        "--gnn_metrics_out",
+        type=str,
+        default="outputs/gnn_temporal_link_metrics.json",
+    )
+    parser.add_argument("--gnn_epochs", type=int, default=200)
+    parser.add_argument("--gnn_hidden_dim", type=int, default=128)
 
     parser.add_argument(
         "--export_neo4j",
@@ -85,6 +106,28 @@ def main() -> None:
         print(
             f"Neo4j export complete → {result['uri']} "
             f"({result['nodes']} nodes, {result['edges']} edges)"
+        )
+
+    if args.train_gnn:
+        print("Training GNN for BEFORE/AFTER temporal link prediction...")
+        metrics = train_temporal_link_predictor(
+            GNNTrainingConfig(
+                events_path=args.events_path,
+                model_out=args.gnn_model_out,
+                metrics_out=args.gnn_metrics_out,
+                window_days=args.window_days,
+                similarity_top_k=args.similarity_top_k,
+                similarity_threshold=args.similarity_threshold,
+                max_events=args.max_events,
+                epochs=args.gnn_epochs,
+                hidden_dim=args.gnn_hidden_dim,
+            )
+        )
+        print(f"GNN model: {args.gnn_model_out}")
+        print(f"GNN metrics: {args.gnn_metrics_out}")
+        print(
+            "GNN test accuracy: "
+            f"{metrics['test']['accuracy']:.4f}  macro-F1: {metrics['test']['macro_f1']:.4f}"
         )
 
 

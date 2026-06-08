@@ -141,6 +141,7 @@ def build_temporal_event_graph(
                     trigger=trigger,
                     summary=summary,
                     time_iso=time_iso,
+                    embedding=emb or [],
                 )
 
                 # Entity nodes + edges (from event -> entity).
