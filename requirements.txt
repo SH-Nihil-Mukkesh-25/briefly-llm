@@ -1,16 +1,28 @@
+# ── Core HTTP / Data ───────────────────────────────────────────────────────────
 requests
-beautifulsoup4
-playwright
-readability-lxml
-lxml
-langchain
-langchain-text-splitters
-langchain-core
-langchain-google-genai
-tenacity
-faiss-cpu
-numpy
-streamlit
-python-dotenv
-tiktoken
+trafilatura
+geopy
 python-dateutil
+lxml_html_clean
+
+# ── Data Science ───────────────────────────────────────────────────────────────
+pandas
+numpy
+
+# ── NLP ────────────────────────────────────────────────────────────────────────
+spacy
+nltk
+
+# ── Deep Learning ──────────────────────────────────────────────────────────────
+torch
+transformers
+sentence-transformers
+
+# ── Temporal Graph ─────────────────────────────────────────────────────────────
+networkx
+neo4j
+
+# ── Utilities ──────────────────────────────────────────────────────────────────
+langdetect
+tqdm
+scikit-learn
