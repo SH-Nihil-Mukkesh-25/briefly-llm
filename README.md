@@ -1,6 +1,6 @@
 # Briefly-LLM
 
-Briefly-LLM is a modular research pipeline for news ingestion, preprocessing, event extraction, enrichment, embedding generation, and temporal graph construction. It collects articles from GDELT, extracts article text, runs local NLP/SLM components, produces graph-ready JSONL records, and can build a NetworkX/Neo4j temporal event graph.
+Briefly-LLM is a modular research pipeline for news ingestion, preprocessing, event extraction, embeddings, temporal graph construction, and **LLM-powered temporal summarisation**. It collects articles from GDELT, extracts article text, runs local NLP/SLM components, builds a temporal event graph, and uses a Retrieval-Augmented Generation (RAG) system backed by Gemini to answer temporal queries over the event graph.
 
 The project is useful for research on hybrid LLM-based news summarisation, event intelligence, temporal reasoning, and graph-based analysis of real-world news streams.
 
@@ -13,15 +13,17 @@ The project is useful for research on hybrid LLM-based news summarisation, event
 5. Enriches events with OpenStreetMap geocoding, FLAN-T5 summaries, and semantic embeddings.
 6. Writes complete JSONL outputs for downstream use.
 7. Builds a temporal event graph with NetworkX and optionally exports it to Neo4j.
+8. Performs hybrid vector + graph retrieval over the temporal event graph to find query-relevant event subgraphs.
+9. Generates temporal-aware summaries using Gemini (RAG pipeline) grounded in BEFORE / AFTER / SIMILAR relations.
+10. Evaluates generated summaries using ROUGE, BERTScore, token-level F1, and event-extraction F1.
 
 ## Project Team Responsibilities
 
-This repository contains both the Member 1 pipeline work and the completed Member 2 graph work.
-
-| Member | Completed responsibility | Main files | Contract |
+| Member | Responsibility | Main files | Contract |
 |---|---|---|---|
 | Member 1 | News ingestion, preprocessing, SLM/NLP extraction, event enrichment, summaries, and embeddings | `main.py`, `run_full_pipeline.py`, `ingestion/`, `preprocessing/`, `extraction/`, `embeddings/`, `utils/` | Produces standardized event records |
-| Member 2 | Temporal graph construction, NetworkX working graph, Neo4j export support, and temporal reasoning task definition | `temporal_graph/` | Consumes standardized event records |
+| Member 2 | Temporal graph construction, NetworkX working graph, Neo4j export support, and temporal reasoning / GNN task | `temporal_graph/` | Consumes `outputs/events.jsonl`, produces `outputs/nx_temporal_event_graph.json` |
+| Member 3 | LLM integration, GraphRAG pipeline, temporal prompt engineering, Gemini summarisation, and evaluation metrics | `llm_rag/`, `evaluation/`, `run_rag_pipeline.py` | Consumes `outputs/nx_temporal_event_graph.json`, produces LLM-generated temporal summaries |
 
 The agreed integration contract is:
 
@@ -32,7 +34,7 @@ Member 1 extraction modules
 run_full_pipeline.py
         |
         v
-outputs/events.jsonl
+outputs/events.jsonl          ← Member 1 → Member 2 boundary
         |
         v
 Member 2 graph builder
@@ -41,13 +43,23 @@ Member 2 graph builder
 NetworkX graph
         |
         v
-Neo4j export
+outputs/nx_temporal_event_graph.json   ← Member 2 → Member 3 boundary
+        |
+        v
+Member 3 GraphRAG retriever
+        |
+        v
+Gemini LLM (temporal summarisation)
+        |
+        v
+Final answer + evaluation metrics
 ```
 
-The graph system consumes `outputs/events.jsonl` instead of directly importing extraction modules such as `ner.py`, `relation_extractor.py`, or `flan_summarizer.py`. This keeps Member 2's graph code stable even when Member 1 improves or changes the extraction internals.
+Each member consumes only stable file-based outputs from the previous stage, so internals can be updated independently.
 
 ## Key Features
 
+**Member 1 — Ingestion & Extraction**
 - GDELT v2 news ingestion with retry/backoff and local cache fallback.
 - Article body extraction with `trafilatura`.
 - Text cleaning and NLTK sentence tokenization.
@@ -60,34 +72,54 @@ The graph system consumes `outputs/events.jsonl` instead of directly importing e
 - FLAN-T5 Small event summarization.
 - MiniLM default embeddings with optional DistilBERT, TinyBERT, and MobileBERT backends.
 - OpenStreetMap Nominatim geocoding through `geopy`.
-- NetworkX temporal graph construction.
+
+**Member 2 — Temporal Graph**
+- NetworkX temporal graph construction with BEFORE / AFTER / SIMILAR / HAS_LOCATION / HAS_ORG / HAS_PERSON edges.
 - Optional Neo4j graph persistence.
+- GraphSAGE-style GNN for BEFORE / AFTER temporal link prediction.
+
+**Member 3 — LLM / RAG / Evaluation**
+- Hybrid vector + graph retriever: cosine-similarity seed selection over event embeddings, then BFS expansion through temporal and semantic edges.
+- Temporal-aware prompt engineering that injects events in strict chronological order with explicit BEFORE / AFTER relation labels.
+- Gemini (gemini-2.0-flash) LLM integration for grounded news summarisation.
+- Evaluation suite: ROUGE-1/2/L, BERTScore, token-level Precision/Recall/F1, and event-extraction F1.
+- CLI (`run_rag_pipeline.py`) with single-query and batch evaluation modes.
 - Component verification script for all major modules.
 
 ## Repository Structure
 
 ```text
 briefly-llm/
-├── embeddings/
+├── embeddings/                          # Member 1
 │   └── embedder.py
-├── extraction/
+├── evaluation/                          # Member 3 — NEW
+│   ├── __init__.py
+│   └── metrics.py                       # ROUGE, BERTScore, Token-F1, Event-F1
+├── extraction/                          # Member 1
 │   ├── event_detector.py
 │   ├── flan_summarizer.py
 │   ├── ner.py
 │   ├── relation_extractor.py
 │   ├── temporal_extractor.py
 │   └── timeml_extractor.py
-├── ingestion/
+├── ingestion/                           # Member 1
 │   ├── article_extractor.py
 │   ├── gdelt_downloader.py
 │   └── geo_enricher.py
-├── preprocessing/
+├── llm_rag/                             # Member 3 — NEW
+│   ├── __init__.py
+│   ├── llm_client.py                    # Gemini API wrapper
+│   ├── prompts.py                       # Temporal-aware prompt templates
+│   ├── retriever.py                     # Hybrid vector + BFS graph retriever
+│   └── summarizer.py                   # Pipeline orchestrator (SummaryResult)
+├── preprocessing/                       # Member 1
 │   ├── cleaner.py
 │   ├── sentiment_analyzer.py
 │   ├── timestamp_normalizer.py
 │   └── tokenizer.py
-├── temporal_graph/
+├── temporal_graph/                      # Member 2
 │   ├── __init__.py
+│   ├── gnn_temporal_link_predictor.py
 │   ├── neo4j_exporter.py
 │   ├── run_graph_pipeline.py
 │   └── temporal_event_graph_builder.py
@@ -97,6 +129,7 @@ briefly-llm/
 │   └── entity_filter.py
 ├── main.py
 ├── run_full_pipeline.py
+├── run_rag_pipeline.py                  # Member 3 — NEW CLI entry point
 ├── requirements.txt
 └── README.md
 ```
@@ -111,7 +144,10 @@ data/
 outputs/
 ├── full_pipeline.jsonl
 ├── events.jsonl
-└── nx_temporal_event_graph.json
+├── nx_temporal_event_graph.json
+├── gnn_temporal_link_predictor.pt       # Member 2 (optional)
+├── gnn_temporal_link_metrics.json       # Member 2 (optional)
+└── rag_eval_results.json                # Member 3 batch evaluation output
 ```
 
 ## System Architecture
@@ -154,6 +190,13 @@ flowchart TD
     V --> W[outputs/nx_temporal_event_graph.json]
     V --> X[Neo4j optional export]
     V --> Y[Temporal GNN task<br/>BEFORE/AFTER link prediction]
+
+    W --> Z1[TemporalGraphRetriever<br/>Member 3]
+    Z1 -->|vector seed + BFS| Z2[Temporal Subgraph]
+    Z2 --> Z3[build_temporal_prompt<br/>chronological context]
+    Z3 --> Z4[GeminiClient<br/>gemini-2.0-flash]
+    Z4 --> Z5[SummaryResult]
+    Z5 --> Z6[RAGEvaluator<br/>ROUGE · BERTScore · F1]
 ```
 
 ## Workflow Diagram
@@ -194,6 +237,8 @@ sequenceDiagram
 
 ## Module Breakdown
 
+### Member 1 — Ingestion, Preprocessing, Extraction
+
 | Stage | Module | Responsibility | Main Output |
 |---|---|---|---|
 | News download | `ingestion/gdelt_downloader.py` | Fetches GDELT articles, retries failures, falls back to cache | Article metadata |
@@ -208,11 +253,27 @@ sequenceDiagram
 | Temporal extraction | `extraction/timeml_extractor.py` | Extracts DATE/TIME/DURATION values | TIMEX3-like records |
 | Basic date extraction | `extraction/temporal_extractor.py` | Extracts spaCy DATE entities | Date strings |
 | Relation extraction | `extraction/relation_extractor.py` | Binds events to locations, dates, orgs, persons | Event objects |
-| Summarization | `extraction/flan_summarizer.py` | Generates event summaries with FLAN-T5 Small | One-sentence summary |
-| Embeddings | `embeddings/embedder.py` | Encodes titles and event contexts | Dense vectors |
+| SLM summarization | `extraction/flan_summarizer.py` | Generates event summaries with FLAN-T5 Small | One-sentence summary |
+| Embeddings | `embeddings/embedder.py` | Encodes titles and event contexts | Dense vectors (384-dim) |
 | Entity filtering | `utils/entity_filter.py` | Removes noisy/duplicate entities | Clean entities |
-| Graph builder | `temporal_graph/temporal_event_graph_builder.py` | Builds NetworkX temporal event graph | MultiDiGraph/JSON |
+
+### Member 2 — Temporal Graph
+
+| Stage | Module | Responsibility | Main Output |
+|---|---|---|---|
+| Graph builder | `temporal_graph/temporal_event_graph_builder.py` | Builds NetworkX temporal event graph with BEFORE/AFTER/SIMILAR/entity edges | `MultiDiGraph` / JSON |
 | Neo4j exporter | `temporal_graph/neo4j_exporter.py` | Persists graph to Neo4j | Neo4j graph |
+| GNN trainer | `temporal_graph/gnn_temporal_link_predictor.py` | GraphSAGE-style BEFORE/AFTER link prediction | Model checkpoint + metrics |
+
+### Member 3 — LLM / RAG / Evaluation
+
+| Stage | Module | Responsibility | Main Output |
+|---|---|---|---|
+| Graph retrieval | `llm_rag/retriever.py` | Embeds query via `EventEmbedder`, cosine-ranks Event nodes, BFS-expands through temporal/entity edges | `nx.MultiDiGraph` subgraph |
+| Prompt engineering | `llm_rag/prompts.py` | Converts subgraph into chronologically ordered context; injects BEFORE/AFTER/SIMILAR labels | LLM prompt string |
+| LLM client | `llm_rag/llm_client.py` | Wraps `google-generativeai` Gemini SDK; reads key from env | Generated text |
+| Summarizer | `llm_rag/summarizer.py` | Orchestrates retriever → prompt → LLM; returns `SummaryResult` | `SummaryResult` dataclass |
+| Evaluation | `evaluation/metrics.py` | ROUGE-1/2/L, BERTScore, token-level P/R/F1, event-extraction F1 | Score dicts |
 
 ## Event Categories
 
@@ -226,18 +287,20 @@ sequenceDiagram
 
 ## Models and Services
 
-| Component | Model/service | Purpose |
-|---|---|---|
-| Sentiment | `distilbert-base-uncased-finetuned-sst-2-english` | Positive/negative sentiment |
-| Summarization | `google/flan-t5-small` | Event summary generation |
-| Default embeddings | `all-MiniLM-L6-v2` | 384-dimensional embeddings |
-| Alternative embeddings | `distilbert-base-uncased` | 768-dimensional mean-pooled embeddings |
-| Alternative embeddings | `huawei-noah/TinyBERT_General_4L_312D` | 312-dimensional embeddings |
-| Alternative embeddings | `google/mobilebert-uncased` | 512-dimensional embeddings |
-| NER/time entities | `en_core_web_sm` | Named entities and DATE/TIME detection |
-| Article extraction | `trafilatura` | Main article text extraction |
-| Geocoding | OpenStreetMap Nominatim | Location to coordinates |
-| Graph database | Neo4j | Optional graph persistence |
+| Component | Model/service | Member | Purpose |
+|---|---|---|---|
+| Sentiment | `distilbert-base-uncased-finetuned-sst-2-english` | 1 | Positive/negative sentiment |
+| SLM Summarization | `google/flan-t5-small` | 1 | Per-event summary generation |
+| Default embeddings | `all-MiniLM-L6-v2` | 1 | 384-dimensional context vectors |
+| Alternative embeddings | `distilbert-base-uncased` | 1 | 768-dimensional mean-pooled embeddings |
+| Alternative embeddings | `huawei-noah/TinyBERT_General_4L_312D` | 1 | 312-dimensional embeddings |
+| Alternative embeddings | `google/mobilebert-uncased` | 1 | 512-dimensional embeddings |
+| NER/time entities | `en_core_web_sm` | 1 | Named entities and DATE/TIME detection |
+| Article extraction | `trafilatura` | 1 | Main article text extraction |
+| Geocoding | OpenStreetMap Nominatim | 1 | Location to coordinates |
+| Graph database | Neo4j | 2 | Optional persistent graph storage |
+| LLM backend | `gemini-2.0-flash` (default) | 3 | Temporal news summarisation via Gemini API |
+| Semantic evaluation | BERTScore (auto BERT) | 3 | Semantic similarity between generated and reference text |
 
 ## Installation
 
@@ -364,13 +427,16 @@ Arguments:
 
 ## Output Files
 
-| Path | Produced by | Description |
-|---|---|---|
-| `data/raw/raw_articles.jsonl` | `main.py`, `run_full_pipeline.py` | Raw article records and local fallback cache |
-| `data/processed/processed_articles.jsonl` | `main.py`, `run_full_pipeline.py` | Cleaned text and sentence lists |
-| `outputs/full_pipeline.jsonl` | `run_full_pipeline.py` | Complete structured extraction records |
-| `outputs/events.jsonl` | `run_full_pipeline.py` | Graph-ready copy of full records |
-| `outputs/nx_temporal_event_graph.json` | `temporal_graph/run_graph_pipeline.py` | Serialized NetworkX graph |
+| Path | Produced by | Member | Description |
+|---|---|---|---|
+| `data/raw/raw_articles.jsonl` | `main.py`, `run_full_pipeline.py` | 1 | Raw article records and local fallback cache |
+| `data/processed/processed_articles.jsonl` | `main.py`, `run_full_pipeline.py` | 1 | Cleaned text and sentence lists |
+| `outputs/full_pipeline.jsonl` | `run_full_pipeline.py` | 1 | Complete structured extraction records |
+| `outputs/events.jsonl` | `run_full_pipeline.py` | 1 | Graph-ready copy of full records (Member 2 input) |
+| `outputs/nx_temporal_event_graph.json` | `temporal_graph/run_graph_pipeline.py` | 2 | Serialised NetworkX temporal event graph (Member 3 input) |
+| `outputs/gnn_temporal_link_predictor.pt` | `temporal_graph/run_graph_pipeline.py --train_gnn` | 2 | Saved GNN model checkpoint |
+| `outputs/gnn_temporal_link_metrics.json` | `temporal_graph/run_graph_pipeline.py --train_gnn` | 2 | GNN accuracy, macro-F1, per-class metrics |
+| `outputs/rag_eval_results.json` | `run_rag_pipeline.py --batch_file` | 3 | Batch RAG evaluation results (ROUGE, BERTScore, F1) |
 
 ## Full Pipeline Output Schema
 
@@ -573,27 +639,101 @@ Clear existing Neo4j data before export:
 python temporal_graph/run_graph_pipeline.py --export_neo4j --neo4j_clear
 ```
 
+## Temporal RAG Summarisation (Member 3)
+
+### Prerequisites
+
+Install the three new dependencies:
+
+```bash
+pip install google-generativeai rouge-score bert-score
+```
+
+Set your Gemini API key.
+
+Windows PowerShell:
+
+```powershell
+$env:GEMINI_API_KEY = "your_gemini_key"
+```
+
+macOS/Linux:
+
+```bash
+export GEMINI_API_KEY="your_gemini_key"
+```
+
+Build both upstream outputs first (see sections above).
+
+### Single query
+
+```bash
+python run_rag_pipeline.py --query "What happened after the earthquake?"
+```
+
+### Single query with evaluation
+
+```bash
+python run_rag_pipeline.py \
+  --query "What happened after the earthquake?" \
+  --reference "A tsunami warning was issued following the quake." \
+  --triggers "earthquake,tsunami" \
+  --skip_bertscore
+```
+
+### Verbose mode (inspect full prompt sent to Gemini)
+
+```bash
+python run_rag_pipeline.py --query "What caused the flood?" --verbose
+```
+
+### Batch evaluation
+
+Create a JSON file (e.g. `eval_queries.json`):
+
+```json
+[
+  {
+    "query": "What events followed the earthquake in Japan?",
+    "reference": "A tsunami warning was issued after the quake.",
+    "triggers": ["earthquake", "tsunami"]
+  },
+  {
+    "query": "Where did the cyclone make landfall?"
+  }
+]
+```
+
+Run batch evaluation:
+
+```bash
+python run_rag_pipeline.py \
+  --batch_file eval_queries.json \
+  --batch_out  outputs/rag_eval_results.json
+```
+
+### Retrieval and model settings
+
+| Argument | Default | Description |
+|---|---|---|
+| `--query` / `-q` | — | Natural-language question |
+| `--graph_path` | `outputs/nx_temporal_event_graph.json` | Path to NetworkX graph JSON |
+| `--top_k` | `5` | Number of seed Event nodes (vector search) |
+| `--hop_depth` | `2` | BFS expansion depth from seeds |
+| `--max_events` | `20` | Maximum events injected into the prompt |
+| `--gemini_model` | `gemini-2.0-flash` | Gemini model name |
+| `--temperature` | `0.3` | LLM sampling temperature |
+| `--max_tokens` | `1024` | Maximum output tokens |
+| `--reference` | — | Human reference text for evaluation |
+| `--triggers` | — | Comma-separated event trigger words for event-F1 |
+| `--skip_bertscore` | `False` | Skip BERTScore (faster, no model download) |
+| `--batch_file` / `-b` | — | JSON file for batch mode |
+| `--batch_out` | `outputs/rag_eval_results.json` | Batch results output path |
+| `--verbose` / `-v` | `False` | Print the full LLM prompt |
+
 ## Verification
-**GNN temporal link prediction**
 
-The GNN learns directed temporal relations between event nodes:
-
-| Class | Meaning |
-|---|---|
-| `BEFORE` | Source event happens before target event |
-| `AFTER` | Source event happens after target event |
-| `NO_REL` | No temporal link is observed for the pair |
-
-The trainer uses event context embeddings from the SLM pipeline, normalized event time, event type, trigger features, and graph neighborhood aggregation over non-temporal context edges. `BEFORE` / `AFTER` edges are kept as prediction labels and are excluded from message passing to avoid label leakage.
-
-Outputs:
-
-| File | Purpose |
-|---|---|
-| `outputs/gnn_temporal_link_predictor.pt` | Saved PyTorch model checkpoint |
-| `outputs/gnn_temporal_link_metrics.json` | Accuracy, macro-F1, and per-class precision/recall/F1 |
-
-Run:
+### Member 1 + 2 component checks
 
 ```bash
 python tests/test_all_modules.py
@@ -615,6 +755,46 @@ The verification suite checks:
 - GDELT downloader with local fallback.
 
 Model-based tests require installed dependencies and either internet access for first-time downloads or already cached model files.
+
+### Member 3 smoke-tests
+
+Each Member 3 module contains a `__main__` block for quick standalone verification:
+
+```bash
+# Retriever — loads graph, runs a sample search
+python -m llm_rag.retriever
+
+# Prompt builder — prints a sample formatted prompt
+python -m llm_rag.prompts
+
+# Gemini client — sends a single test prompt (requires GEMINI_API_KEY)
+python -m llm_rag.llm_client
+
+# Summarizer — runs the full pipeline end-to-end
+python -m llm_rag.summarizer
+
+# Evaluator — runs all metrics with synthetic examples (no API key needed)
+python -m evaluation.metrics
+```
+
+### GNN temporal link prediction
+
+The GNN learns directed temporal relations between event nodes:
+
+| Class | Meaning |
+|---|---|
+| `BEFORE` | Source event happens before target event |
+| `AFTER` | Source event happens after target event |
+| `NO_REL` | No temporal link is observed for the pair |
+
+The trainer uses event context embeddings from the SLM pipeline, normalized event time, event type, trigger features, and graph neighborhood aggregation over non-temporal context edges. `BEFORE` / `AFTER` edges are kept as prediction labels and are excluded from message passing to avoid label leakage.
+
+Outputs:
+
+| File | Purpose |
+|---|---|
+| `outputs/gnn_temporal_link_predictor.pt` | Saved PyTorch model checkpoint |
+| `outputs/gnn_temporal_link_metrics.json` | Accuracy, macro-F1, and per-class precision/recall/F1 |
 
 ## Cache and Fallback Behavior
 
@@ -644,7 +824,10 @@ The cache is converted into the same article shape expected by the pipeline.
 - Add graph visualization notebooks or a Streamlit dashboard.
 - Add mocked unit tests for faster CI.
 - Add a config file for model choices, GDELT query presets, and graph thresholds.
+- Swap `GeminiClient` for a local Ollama backend to make the full pipeline offline.
+- Add a FAISS index over event embeddings for faster retrieval on very large event sets.
+- Extend `RAGEvaluator` to support human-in-the-loop annotation files.
 
 ## Research Context
 
-Briefly-LLM represents the event extraction and temporal graph component of a hybrid LLM-based news summarisation workflow. Its structured outputs can support summarisation, event tracking, graph search, temporal reasoning, and research demonstrations where reproducibility and local model execution are important.
+Briefly-LLM is the complete three-member implementation of a hybrid LLM-based news summarisation workflow. Member 1 provides structured event extraction, Member 2 provides temporal graph reasoning, and Member 3 closes the loop with Retrieval-Augmented Generation: a user query is embedded, semantically matched to graph events, expanded through temporal edges, and sent to Gemini for a grounded, chronologically-ordered summary. The pipeline is fully local except for the Gemini API call, requires no paid embeddings or vector databases, and produces quantitatively evaluated summaries via ROUGE, BERTScore, and event-extraction metrics.

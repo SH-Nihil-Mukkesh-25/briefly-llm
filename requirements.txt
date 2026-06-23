@@ -26,3 +26,8 @@ neo4j
 langdetect
 tqdm
 scikit-learn
+
+# ── Member 3: LLM / RAG / Evaluation ───────────────────────────────────────
+google-generativeai      # Gemini API backend (llm_rag/llm_client.py)
+rouge-score              # ROUGE-1/2/L evaluation (evaluation/metrics.py)
+bert-score               # BERTScore semantic evaluation (evaluation/metrics.py)
