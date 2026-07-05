@@ -35,7 +35,8 @@ Usage Example
 >>> print(result.num_events_retrieved)
 """
 
-from __future__ import annotations
+from llm_rag import prompts
+
 
 import os
 import sys
@@ -248,8 +249,39 @@ class TemporalSummarizer:
             entity_nodes=entity_nodes,
             temporal_edges=temporal_edges,
             max_events=self._max_events_in_prompt,
+            anchor_text=subgraph.graph.get("anchor_text"),
+            temporal_direction=subgraph.graph.get("temporal_direction"),
         )
+        # ----------------------------------------------------------
+        # Save prompt for debugging
+        # ----------------------------------------------------------
+        os.makedirs("outputs", exist_ok=True)
+
+        with open(
+            "outputs/debug_prompt.txt",
+            "w",
+            encoding="utf-8",
+        ) as f:
+            f.write(prompt)
         t_retrieval = time.time() - t_start
+
+        if subgraph.graph.get("no_anchor_found"):
+            anchor_text = subgraph.graph.get("anchor_text", "")
+            answer = f"No event matching '{anchor_text}' exists in the graph."
+            latency = time.time() - t_start
+            return SummaryResult(
+                query=query,
+                answer=answer,
+                num_events_retrieved=0,
+                num_entities_retrieved=0,
+                num_edges_retrieved=0,
+                temporal_edges=[],
+                prompt_used=prompt if include_prompt_in_result else "",
+                latency_seconds=latency,
+                model_name=self._llm.model_name,
+                retrieval_latency=t_retrieval,
+                generation_latency=0.0,
+            )
 
         # --- Stage 3: LLM Generation ---
         t_gen_start = time.time()

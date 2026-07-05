@@ -55,4 +55,4 @@ logs/
 .env
 .env.*
 
-dataset/
+dataset/cc_news.parquet

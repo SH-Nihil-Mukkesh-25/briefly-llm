@@ -50,40 +50,48 @@ from typing import Optional
 # ---------------------------------------------------------------------------
 
 def _format_event_block(event: dict, index: int) -> str:
-    """
-    Render a single event node as a numbered, human-readable block.
+    title = event.get("title", "")
+    trigger = event.get("trigger", "Unknown")
+    event_type = event.get("event_type", "Unknown")
+    timestamp = event.get("time_iso", "Unknown")
+    summary = event.get("summary", "No summary available.")
+    source = event.get("source", "")
 
-    Parameters
-    ----------
-    event : dict
-        Node attribute dict (as returned by
-        ``TemporalGraphRetriever.get_event_nodes``).
-    index : int
-        1-based ordinal position in the chronological list.
-
-    Returns
-    -------
-    str
-    """
-    time_str = event.get("time_iso") or "Unknown time"
-    event_type = event.get("event_type") or "Unknown"
-    trigger = event.get("trigger") or "unknown"
-    summary = (event.get("summary") or "").strip()
-    node_id = event.get("node_id", "")
-
-    lines = [
-        f"[Event {index}] ID: {node_id}",
-        f"  Time      : {time_str}",
-        f"  Type      : {event_type}",
-        f"  Trigger   : {trigger}",
+    block = [
+        f"================ EVENT {index} ================",
     ]
-    if summary:
-        lines.append(f"  Summary   : {summary}")
 
-    return "\n".join(lines)
+    if title:
+        block.append(f"Title      : {title}")
+
+    block.extend([
+        f"Trigger    : {trigger}",
+        f"Type       : {event_type}",
+        f"Time       : {timestamp}",
+    ])
+
+    if source:
+        block.append(f"Source     : {source}")
+
+    block.append("")
+    block.append("Summary:")
+    block.append(summary)
+
+    return "\n".join(block)
 
 
-def _format_entity_section(entity_nodes: list[dict]) -> str:
+def _format_event_line(event: dict, index: int) -> str:
+    trigger = event.get("trigger", "Unknown")
+    event_type = event.get("event_type", "Unknown")
+    timestamp = event.get("time_iso", "Unknown")
+    summary = (event.get("summary") or "No summary available.").strip()
+    return f"{index}. {timestamp} | {trigger} ({event_type}) - {summary}"
+
+
+def _format_entity_section(
+    entity_nodes: list[dict],
+    max_names_per_type: int = 25,
+) -> str:
     """
     Render a compact entity context section from Location, Org, and Person
     nodes.
@@ -110,43 +118,93 @@ def _format_entity_section(entity_nodes: list[dict]) -> str:
     lines = []
     for label, names in grouped.items():
         if names:
-            lines.append(f"  {label}s : {', '.join(sorted(set(names)))}")
+            unique_names = sorted(set(names))
+            displayed = unique_names[:max_names_per_type]
+            suffix = ""
+            if len(unique_names) > max_names_per_type:
+                suffix = f" (+{len(unique_names) - max_names_per_type} more)"
+            lines.append(f"  {label}s : {', '.join(displayed)}{suffix}")
 
     return "\n".join(lines) if lines else "None identified."
 
 
-def _format_temporal_relations(temporal_edges: list[tuple[str, str, str]]) -> str:
+def _format_temporal_relations(
+    temporal_edges: list[tuple[str, str, str]],
+    event_nodes: list[dict],
+) -> str:
     """
-    Render the BEFORE / AFTER / SIMILAR edges as explicit ordering statements.
-
-    Parameters
-    ----------
-    temporal_edges : list[tuple[str, str, str]]
-        Each tuple is ``(source_node_id, target_node_id, relation)``.
-
-    Returns
-    -------
-    str
+    Format temporal relations using human-readable event labels
+    instead of internal graph node IDs.
     """
+
     if not temporal_edges:
         return "No explicit temporal ordering available."
 
+    # ----------------------------------------------------------
+    # Build node_id -> readable label lookup
+    # ----------------------------------------------------------
+    event_lookup = {}
+
+    for idx, event in enumerate(event_nodes, start=1):
+
+        node_id = event.get("node_id", "")
+
+        trigger = event.get("trigger", "Unknown")
+        summary = (event.get("summary") or "").strip()
+        event_type = event.get("event_type", "")
+        timestamp = event.get("time_iso", "")
+
+        # Prefer summary, then trigger
+        if summary:
+            label = f"[Event {idx}] {trigger}: {summary}"
+        else:
+            label = f"[Event {idx}] {trigger}"
+
+        if timestamp:
+            label += f" ({timestamp})"
+
+        event_lookup[node_id] = label
+
+    # ----------------------------------------------------------
+    # Render relations
+    # ----------------------------------------------------------
     lines = []
-    seen: set[tuple[str, str, str]] = set()
+    seen = set()
+
     for src, dst, rel in temporal_edges:
+
         key = (src, dst, rel)
+
         if key in seen:
             continue
+
         seen.add(key)
 
-        if rel == "BEFORE":
-            lines.append(f"  • {src}  BEFORE  {dst}")
-        elif rel == "AFTER":
-            lines.append(f"  • {src}  AFTER   {dst}")
-        elif rel == "SIMILAR":
-            lines.append(f"  • {src}  SIMILAR TO  {dst}")
+        if src not in event_lookup or dst not in event_lookup:
+            continue
 
-    return "\n".join(lines) if lines else "No explicit temporal ordering available."
+        src_label = event_lookup[src]
+        dst_label = event_lookup[dst]
+
+        if rel == "BEFORE":
+            relation = "BEFORE"
+
+        elif rel == "AFTER":
+            relation = "AFTER"
+
+        elif rel == "SIMILAR":
+            relation = "SIMILAR TO"
+
+        else:
+            relation = rel
+
+        lines.append(
+            f"""• {src_label}
+    {relation}
+  {dst_label}"""
+        )
+
+    return "\n\n".join(lines) if lines else "No explicit temporal ordering available."
 
 
 # ---------------------------------------------------------------------------
@@ -154,18 +212,28 @@ def _format_temporal_relations(temporal_edges: list[tuple[str, str, str]]) -> st
 # ---------------------------------------------------------------------------
 
 _SYSTEM_PREAMBLE = """\
-You are a precise news-event analyst with deep expertise in temporal reasoning.
-You are given a user question and a structured context extracted from a temporal
-knowledge graph of real-world news events.
+You are an expert analyst of real-world news events and temporal reasoning.
 
-Rules:
-1. Base your answer **only** on the provided context.
-2. Respect the chronological ordering signalled by BEFORE / AFTER relations.
-3. Cite event IDs (e.g., [Event 1]) when referring to specific events.
-4. If the context does not contain enough information, state that clearly — do
-   NOT fabricate facts.
-5. Produce a concise, coherent narrative summary that directly answers the
-   question.
+You are given a structured timeline extracted from a temporal knowledge graph.
+
+The timeline contains:
+- Event triggers
+- Event summaries
+- Event timestamps
+- Named entities
+- BEFORE / AFTER / SIMILAR temporal relations
+
+Instructions:
+
+1. Answer ONLY using the provided context.
+2. Follow the BEFORE and AFTER relations to determine chronological order.
+3. Use event triggers, summaries, timestamps, and entities in your explanation.
+4. Explain causal or temporal relationships only if they are supported by the context.
+5. If multiple events match the query, focus on the most relevant ones.
+6. If the information is insufficient, clearly state that the available context is not enough.
+7. NEVER refer to internal node IDs such as event:123:0 unless absolutely necessary.
+8. Produce a natural-language answer as if explaining the events to a news reader.
+9. Keep the answer chronological, concise, and factually grounded.
 """
 
 
@@ -175,6 +243,8 @@ def build_temporal_prompt(
     entity_nodes: Optional[list[dict]] = None,
     temporal_edges: Optional[list[tuple[str, str, str]]] = None,
     max_events: int = 20,
+    anchor_text: Optional[str] = None,
+    temporal_direction: Optional[str] = None,
 ) -> str:
     """
     Build a complete temporal-aware prompt ready for the LLM.
@@ -201,6 +271,10 @@ def build_temporal_prompt(
     max_events : int
         Truncate to this many events to avoid overshooting LLM context limits.
         Defaults to 20.
+    anchor_text : str | None
+        Parsed anchor phrase for temporal questions, e.g. ``"earthquake"``.
+    temporal_direction : str | None
+        Parsed temporal direction: ``"after"``, ``"before"``, or ``"during"``.
 
     Returns
     -------
@@ -235,7 +309,63 @@ def build_temporal_prompt(
     entity_section = _format_entity_section(entity_nodes)
 
     # ---- Temporal relations section ----
-    relations_section = _format_temporal_relations(temporal_edges)
+    relations_section = _format_temporal_relations(
+        temporal_edges,
+        clipped_events,
+    )
+
+    if anchor_text:
+        anchor_events = [event for event in clipped_events if event.get("is_anchor")]
+        related_events = [event for event in clipped_events if not event.get("is_anchor")]
+
+        if anchor_events:
+            anchor_section = "\n\n".join(
+                _format_event_block(event, idx)
+                for idx, event in enumerate(anchor_events, start=1)
+            )
+        else:
+            anchor_section = f"No event matching '{anchor_text}' exists in the graph."
+
+        direction_label = {
+            "after": "after it",
+            "before": "before it",
+            "during": "during it",
+        }.get(temporal_direction or "", "near it")
+
+        if related_events:
+            related_section = "\n".join(
+                _format_event_line(event, idx)
+                for idx, event in enumerate(related_events, start=1)
+            )
+        else:
+            related_section = f"No events occurring {direction_label} were retrieved."
+
+        prompt = f"""{_SYSTEM_PREAMBLE}
+=======================================================
+TEMPORAL RETRIEVAL CONTEXT
+=======================================================
+
+Anchor query:
+{anchor_text}
+
+Anchor event:
+{anchor_section}
+
+Events occurring {direction_label}:
+{related_section}
+
+--- Entities Involved ---
+{entity_section}
+
+--- Local Temporal Relations ---
+{relations_section}
+
+=======================================================
+QUESTION
+=======================================================
+{query}
+"""
+        return prompt
 
     prompt = f"""{_SYSTEM_PREAMBLE}
 =======================================================
@@ -255,10 +385,6 @@ TEMPORAL EVENT CONTEXT
 USER QUESTION
 =======================================================
 {query}
-
-=======================================================
-YOUR ANSWER
-=======================================================
 """
     return prompt
 
