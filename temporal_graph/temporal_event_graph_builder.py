@@ -103,6 +103,12 @@ def build_temporal_event_graph(
             event_objects = record.get("event_objects", []) or []
             context_embeddings = record.get("context_embeddings", []) or []
 
+            # --- Rich context: article-level metadata ---
+            article_title = record.get("title", "")
+            article_url = record.get("url", "")
+            article_source = record.get("source", "")
+            article_sentences = record.get("sentences", []) or []
+
             # We align embeddings by index. If they're missing, we just use None.
             for event_idx, event_obj in enumerate(event_objects):
                 if max_events is not None and len(event_nodes) >= max_events:
@@ -132,6 +138,15 @@ def build_temporal_event_graph(
                 event_times.append(time_dt)
                 event_embeddings.append(emb)
 
+                # --- Rich context: find the original sentence containing the trigger ---
+                original_sentence = ""
+                if trigger and article_sentences:
+                    trigger_lower = trigger.lower()
+                    for sent in article_sentences:
+                        if trigger_lower in sent.lower():
+                            original_sentence = sent.strip()
+                            break
+
                 G.add_node(
                     ref.node_id,
                     node_type="Event",
@@ -142,6 +157,15 @@ def build_temporal_event_graph(
                     summary=summary,
                     time_iso=time_iso,
                     embedding=emb or [],
+                    # --- Rich context fields (new) ---
+                    original_sentence=original_sentence,
+                    source_title=article_title,
+                    source_url=article_url,
+                    source_domain=article_source,
+                    locations=locations,
+                    organizations=organizations,
+                    persons=persons,
+                    dates=dates,
                 )
 
                 # Entity nodes + edges (from event -> entity).

@@ -50,32 +50,56 @@ from typing import Optional
 # ---------------------------------------------------------------------------
 
 def _format_event_block(event: dict, index: int) -> str:
-    title = event.get("title", "")
     trigger = event.get("trigger", "Unknown")
     event_type = event.get("event_type", "Unknown")
     timestamp = event.get("time_iso", "Unknown")
     summary = event.get("summary", "No summary available.")
-    source = event.get("source", "")
+
+    # Rich context fields
+    source_title = event.get("source_title", "")
+    source_domain = event.get("source_domain", "")
+    original_sentence = event.get("original_sentence", "")
+    locations = event.get("locations") or []
+    organizations = event.get("organizations") or []
+    persons = event.get("persons") or []
+    aliases = event.get("aliases") or []
 
     block = [
         f"================ EVENT {index} ================",
-    ]
-
-    if title:
-        block.append(f"Title      : {title}")
-
-    block.extend([
         f"Trigger    : {trigger}",
         f"Type       : {event_type}",
         f"Time       : {timestamp}",
-    ])
+    ]
 
-    if source:
-        block.append(f"Source     : {source}")
+    # Source attribution
+    if source_title and source_domain:
+        block.append(f'Source     : {source_domain} — "{source_title}"')
+    elif source_title:
+        block.append(f"Source     : {source_title}")
+    elif source_domain:
+        block.append(f"Source     : {source_domain}")
+
+    # Inline entities
+    if locations:
+        block.append(f"Locations  : {', '.join(locations[:5])}")
+    if organizations:
+        block.append(f"Orgs       : {', '.join(organizations[:5])}")
+    if persons:
+        block.append(f"Persons    : {', '.join(persons[:5])}")
+
+    # Aliases from deduplication
+    if aliases:
+        block.append(f"Also called: {', '.join(aliases)}")
 
     block.append("")
     block.append("Summary:")
     block.append(summary)
+
+    # Original sentence provides grounding evidence
+    if original_sentence:
+        block.append("")
+        block.append("Original Sentence:")
+        block.append(f'"{original_sentence}"')
 
     return "\n".join(block)
 
@@ -215,26 +239,32 @@ _SYSTEM_PREAMBLE = """\
 You are an expert analyst of real-world news events and temporal reasoning.
 
 You are given a structured timeline extracted from a temporal knowledge graph.
+Each event includes its trigger word, type, timestamp, source article,
+original sentence, and related entities.
 
-The timeline contains:
-- Event triggers
-- Event summaries
-- Event timestamps
-- Named entities
-- BEFORE / AFTER / SIMILAR temporal relations
+CRITICAL RULES — you MUST follow all of these:
 
-Instructions:
-
-1. Answer ONLY using the provided context.
-2. Follow the BEFORE and AFTER relations to determine chronological order.
-3. Use event triggers, summaries, timestamps, and entities in your explanation.
-4. Explain causal or temporal relationships only if they are supported by the context.
-5. If multiple events match the query, focus on the most relevant ones.
-6. If the information is insufficient, clearly state that the available context is not enough.
-7. NEVER refer to internal node IDs such as event:123:0 unless absolutely necessary.
-8. Produce a natural-language answer as if explaining the events to a news reader.
-9. Keep the answer chronological, concise, and factually grounded.
+1. Answer ONLY using the provided retrieval context. Do NOT use outside knowledge.
+2. NEVER infer causality from temporal ordering alone.
+   "A happened BEFORE B" means A preceded B in time — it does NOT mean A caused B.
+   State causal relationships ONLY when the context explicitly describes causation.
+3. Clearly distinguish between:
+   (a) Explicitly stated facts from the source text
+   (b) Temporal co-occurrence (events that happened near each other in time)
+   (c) Your uncertainty about relationships
+4. If the retrieved evidence is insufficient to fully answer the question, state:
+   "The available evidence is insufficient to fully answer this question."
+   Then provide what CAN be answered from the context.
+5. When referencing events, cite them by their Event number (e.g., [Event 3])
+   so the reader can trace your reasoning back to the evidence.
+6. NEVER speculate, hallucinate, or fabricate information not present in the context.
+7. NEVER refer to internal node IDs such as event:123:0.
+8. Use the original sentences and source attributions to ground your answer.
+9. Produce a clear, chronological, evidence-grounded answer suitable for a news reader.
+10. When multiple events are relevant, focus on the most important ones and
+    briefly mention others.
 """
+
 
 
 def build_temporal_prompt(

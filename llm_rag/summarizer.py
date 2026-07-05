@@ -4,7 +4,7 @@ llm_rag/summarizer.py
 Orchestrator for the Briefly-LLM GraphRAG pipeline.
 
 ``TemporalSummarizer`` is the single public entry point that wires together
-all Member 3 sub-components:
+all sub-components:
 
     User Query
         │
@@ -12,13 +12,19 @@ all Member 3 sub-components:
     TemporalGraphRetriever.search()       (vector seed + BFS graph expansion)
         │
         ▼
-    prompts.build_temporal_prompt()       (chronological context formatting)
+    EventDeduplicator.deduplicate()       (merge near-duplicate events)
+        │
+        ▼
+    EventRanker.rank()                    (multi-signal scoring + top-K)
+        │
+        ▼
+    prompts.build_temporal_prompt()       (rich context + strict grounding)
         │
         ▼
     OllamaClient.generate()              (LLM response generation via local Ollama)
         │
         ▼
-    SummaryResult                        (structured output)
+    SummaryResult                        (structured output + retrieval explanation)
 
 The orchestrator is intentionally thin — each sub-component handles its own
 error cases and can be tested independently.
@@ -48,11 +54,13 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
+from llm_rag.deduplicator import EventDeduplicator
 from llm_rag.llm_client import OllamaClient
 from llm_rag.prompts import (
     build_temporal_prompt,
     extract_temporal_edges_from_subgraph,
 )
+from llm_rag.ranker import EventRanker, RetrievalExplanation
 from llm_rag.retriever import TemporalGraphRetriever
 
 
@@ -85,6 +93,9 @@ class SummaryResult:
         Wall-clock seconds taken for the full summarise call.
     model_name : str
         Name of the Gemini model used.
+    retrieval_explanation : RetrievalExplanation | None
+        Detailed explanation of how events were retrieved, deduplicated,
+        and ranked.  None when explanation is suppressed.
     """
 
     query: str
@@ -98,6 +109,7 @@ class SummaryResult:
     model_name: str = ""
     retrieval_latency: float = 0.0
     generation_latency: float = 0.0
+    retrieval_explanation: Optional[RetrievalExplanation] = None
 
     def __str__(self) -> str:  # noqa: D105
         return (
@@ -119,8 +131,9 @@ class TemporalSummarizer:
     """
     End-to-end temporal GraphRAG summarizer.
 
-    Wires together ``TemporalGraphRetriever``, ``build_temporal_prompt``,
-    and ``OllamaClient`` into a single ``summarize(query)`` call.
+    Wires together ``TemporalGraphRetriever``, ``EventDeduplicator``,
+    ``EventRanker``, ``build_temporal_prompt``, and ``OllamaClient``
+    into a single ``summarize(query)`` call.
 
     Parameters
     ----------
@@ -146,6 +159,8 @@ class TemporalSummarizer:
         LLM temperature.  Keep low (≤0.4) for factual news summarisation.
     ollama_max_tokens : int
         Maximum output tokens from the LLM.
+    top_k_after_ranking : int
+        Number of events to retain after intelligent ranking.
 
     Example
     -------
@@ -167,6 +182,7 @@ class TemporalSummarizer:
         max_events_in_prompt: int = 20,
         ollama_temperature: float = 0.3,
         ollama_max_tokens: int = 1024,
+        top_k_after_ranking: int = 15,
     ) -> None:
         self._retriever = TemporalGraphRetriever(
             graph_json_path=graph_json_path,
@@ -180,6 +196,8 @@ class TemporalSummarizer:
             temperature=ollama_temperature,
             max_output_tokens=ollama_max_tokens,
         )
+        self._deduplicator = EventDeduplicator()
+        self._ranker = EventRanker(top_k=top_k_after_ranking)
         self._max_events_in_prompt = max_events_in_prompt
 
     # ------------------------------------------------------------------
@@ -195,6 +213,8 @@ class TemporalSummarizer:
     ) -> SummaryResult:
         """
         Answer ``query`` using temporal GraphRAG.
+
+        Pipeline: Retrieve → Deduplicate → Rank → Prompt → Generate
 
         Parameters
         ----------
@@ -241,16 +261,69 @@ class TemporalSummarizer:
         event_nodes = self._retriever.get_event_nodes(subgraph)
         entity_nodes = self._retriever.get_entity_nodes(subgraph)
         temporal_edges = extract_temporal_edges_from_subgraph(subgraph)
+        total_retrieved = len(event_nodes)
 
-        # --- Stage 2: Prompt Construction ---
+        # --- Stage 2: Event Deduplication ---
+        dedup_result = self._deduplicator.deduplicate(event_nodes)
+        deduped_events = dedup_result.events
+        total_after_dedup = len(deduped_events)
+
+        # --- Stage 3: Intelligent Ranking ---
+        # Get query embedding for semantic scoring
+        query_embedding = None
+        try:
+            query_embedding = self._retriever._embedder.encode(query)
+        except Exception:
+            pass  # Fall back to retriever-provided scores
+
+        # Determine anchor time for temporal proximity scoring
+        anchor_time = None
+        anchor_text = subgraph.graph.get("anchor_text", "")
+        temporal_direction = subgraph.graph.get("temporal_direction", "")
+        anchor_node_ids = subgraph.graph.get("anchor_node_ids", [])
+        anchor_similarity = 0.0
+
+        if anchor_node_ids:
+            for ev in deduped_events:
+                if ev.get("node_id") in anchor_node_ids:
+                    anchor_time = ev.get("time_iso")
+                    anchor_similarity = float(ev.get("anchor_score", 0.0))
+                    break
+
+        ranked_events, all_ranked = self._ranker.rank(
+            deduped_events,
+            query_embedding=query_embedding,
+            anchor_time=anchor_time,
+        )
+
+        # --- Build retrieval explanation ---
+        dedup_merge_dicts = []
+        for merge in dedup_result.merges:
+            dedup_merge_dicts.append({
+                "canonical": merge.canonical_trigger,
+                "aliases": merge.merged_aliases,
+                "merged_ids": merge.merged_node_ids,
+            })
+
+        retrieval_explanation = self._ranker.build_explanation(
+            ranked_events=all_ranked,
+            anchor_text=anchor_text,
+            anchor_similarity=anchor_similarity,
+            temporal_direction=temporal_direction,
+            total_retrieved=total_retrieved,
+            total_after_dedup=total_after_dedup,
+            dedup_merges=dedup_merge_dicts,
+        )
+
+        # --- Stage 4: Prompt Construction ---
         prompt = build_temporal_prompt(
             query=query,
-            event_nodes=event_nodes,
+            event_nodes=ranked_events,
             entity_nodes=entity_nodes,
             temporal_edges=temporal_edges,
             max_events=self._max_events_in_prompt,
-            anchor_text=subgraph.graph.get("anchor_text"),
-            temporal_direction=subgraph.graph.get("temporal_direction"),
+            anchor_text=anchor_text or None,
+            temporal_direction=temporal_direction or None,
         )
         # ----------------------------------------------------------
         # Save prompt for debugging
@@ -266,8 +339,8 @@ class TemporalSummarizer:
         t_retrieval = time.time() - t_start
 
         if subgraph.graph.get("no_anchor_found"):
-            anchor_text = subgraph.graph.get("anchor_text", "")
-            answer = f"No event matching '{anchor_text}' exists in the graph."
+            anchor_text_msg = subgraph.graph.get("anchor_text", "")
+            answer = f"No event matching '{anchor_text_msg}' exists in the graph."
             latency = time.time() - t_start
             return SummaryResult(
                 query=query,
@@ -281,9 +354,10 @@ class TemporalSummarizer:
                 model_name=self._llm.model_name,
                 retrieval_latency=t_retrieval,
                 generation_latency=0.0,
+                retrieval_explanation=retrieval_explanation,
             )
 
-        # --- Stage 3: LLM Generation ---
+        # --- Stage 5: LLM Generation ---
         t_gen_start = time.time()
         answer = self._llm.generate(prompt)
         t_generation = time.time() - t_gen_start
@@ -293,7 +367,7 @@ class TemporalSummarizer:
         return SummaryResult(
             query=query,
             answer=answer,
-            num_events_retrieved=len(event_nodes),
+            num_events_retrieved=len(ranked_events),
             num_entities_retrieved=len(entity_nodes),
             num_edges_retrieved=subgraph.number_of_edges(),
             temporal_edges=temporal_edges,
@@ -302,6 +376,7 @@ class TemporalSummarizer:
             model_name=self._llm.model_name,
             retrieval_latency=t_retrieval,
             generation_latency=t_generation,
+            retrieval_explanation=retrieval_explanation,
         )
 
     def batch_summarize(
@@ -357,3 +432,5 @@ if __name__ == "__main__":
     print("=" * 70)
     print(result)
     print("=" * 70)
+    if result.retrieval_explanation:
+        print(result.retrieval_explanation.format_text())

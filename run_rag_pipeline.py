@@ -135,12 +135,18 @@ def _print_result(result: SummaryResult, verbose: bool = False) -> None:
         if len(result.temporal_edges) > 10:
             print(f"    … and {len(result.temporal_edges) - 10} more")
 
+    # --- Retrieval explanation (transparency) ---
+    if verbose and result.retrieval_explanation:
+        print()
+        print(result.retrieval_explanation.format_text())
+
     if verbose and result.prompt_used:
         print()
         print("  PROMPT SENT TO LLM:")
         print("-" * 70)
         print(result.prompt_used)
         print("-" * 70)
+
 
 
 def _print_eval_scores(scores: dict) -> None:
