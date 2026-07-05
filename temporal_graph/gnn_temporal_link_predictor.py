@@ -321,12 +321,24 @@ def train_temporal_link_predictor(config: GNNTrainingConfig) -> dict[str, Any]:
     )
     train_idx, test_idx = _split_indices(len(labels), config.train_ratio, config.seed)
 
+    from utils.device import get_device
+    device = get_device()
+
+    # Move GNN tensors to device
+    x = x.to(device)
+    adj_norm = adj_norm.to(device)
+    pair_index = pair_index.to(device)
+    labels = labels.to(device)
+    train_idx = train_idx.to(device)
+    test_idx = test_idx.to(device)
+
     model = TemporalLinkGNN(
         x.shape[1],
         config.hidden_dim,
         layers=config.gnn_layers,
         dropout=config.dropout,
-    )
+    ).to(device)
+    
     optimizer = torch.optim.AdamW(
         model.parameters(),
         lr=config.lr,
@@ -358,7 +370,8 @@ def train_temporal_link_predictor(config: GNNTrainingConfig) -> dict[str, Any]:
         history.append({"epoch": epoch, "train_loss": train_loss, "test_loss": test_loss})
         if test_loss < best_loss:
             best_loss = test_loss
-            best_state = {k: v.detach().clone() for k, v in model.state_dict().items()}
+            # Save best state on CPU to ensure portability
+            best_state = {k: v.cpu().detach().clone() for k, v in model.state_dict().items()}
 
     if best_state is not None:
         model.load_state_dict(best_state)
@@ -375,9 +388,10 @@ def train_temporal_link_predictor(config: GNNTrainingConfig) -> dict[str, Any]:
         else train_metrics
     )
 
+    # Save portable payload
     payload = {
         "config": asdict(config),
-        "model_state_dict": model.state_dict(),
+        "model_state_dict": {k: v.cpu() for k, v in model.state_dict().items()},
         "event_nodes": event_nodes,
         "input_dim": x.shape[1],
         "label_to_id": LABEL_TO_ID,

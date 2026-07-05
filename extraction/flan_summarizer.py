@@ -15,56 +15,75 @@ class FlanSummarizer:
     @classmethod
     def _get_pipeline(cls):
         if cls._model is None:
+            from utils.device import get_device
+            device = get_device()
             cls._tokenizer = AutoTokenizer.from_pretrained(cls._MODEL_ID)
-            cls._model = AutoModelForSeq2SeqLM.from_pretrained(cls._MODEL_ID)
+            cls._model = AutoModelForSeq2SeqLM.from_pretrained(cls._MODEL_ID).to(device)
             cls._model.eval()
         return cls._tokenizer, cls._model
 
     @classmethod
     def summarize_event(cls, event_object: dict) -> str:
-        """
-        Accepts a single event object dict and returns a one-sentence summary.
+        return cls.summarize_event_batch([event_object])[0]
 
-        Example input:
-            {
-                "trigger": "earthquake",
-                "locations": ["Ottawa", "Canada"],
-                "dates": ["April 14, 2026"],
-                "organizations": ["Earthquakes Canada"]
-            }
-        """
-        trigger = event_object.get("trigger", "event")
-        locations = event_object.get("locations", [])
-        dates = event_object.get("dates", [])
-        organizations = event_object.get("organizations", [])
-
-        loc_str = ", ".join(locations[:3]) if locations else "an unknown location"
-        date_str = dates[0] if dates else "an unknown date"
-        org_str = (
-            f" reported by {organizations[0]}" if organizations else ""
-        )
-
-        prompt = (
-            f"Summarize this event in one sentence: "
-            f"A {trigger} occurred in {loc_str} on {date_str}{org_str}."
-        )
+    @classmethod
+    def summarize_event_batch(cls, event_objects: list[dict], batch_size: int = 64) -> list[str]:
+        if not event_objects:
+            return []
 
         tokenizer, model = cls._get_pipeline()
+        from utils.device import get_device
+        device = get_device()
 
-        inputs = tokenizer(
-            prompt,
-            return_tensors="pt",
-            truncation=True,
-            max_length=256
-        )
+        prompts = []
+        for event_object in event_objects:
+            trigger = event_object.get("trigger", "event")
+            locations = event_object.get("locations", [])
+            dates = event_object.get("dates", [])
+            organizations = event_object.get("organizations", [])
 
-        with torch.no_grad():
-            output_ids = model.generate(
-                **inputs,
-                max_new_tokens=80,
-                num_beams=2,
-                early_stopping=True
+            loc_str = ", ".join(locations[:3]) if locations else "an unknown location"
+            date_str = dates[0] if dates else "an unknown date"
+            org_str = (
+                f" reported by {organizations[0]}" if organizations else ""
             )
 
-        result = tokenizer.decode(output_ids[0], skip_special_tokens=True)
-        return result.strip()
+            prompt = (
+                f"Summarize this event in one sentence: "
+                f"A {trigger} occurred in {loc_str} on {date_str}{org_str}."
+            )
+            prompts.append(prompt)
+
+        summaries = []
+        for i in range(0, len(prompts), batch_size):
+            chunk = prompts[i : i + batch_size]
+            inputs = tokenizer(
+                chunk,
+                return_tensors="pt",
+                padding=True,
+                truncation=True,
+                max_length=256
+            )
+            inputs = {k: v.to(device) for k, v in inputs.items()}
+
+            with torch.inference_mode():
+                if device.type == "cuda":
+                    with torch.autocast("cuda"):
+                        output_ids = model.generate(
+                            **inputs,
+                            max_new_tokens=80,
+                            num_beams=2,
+                            early_stopping=True
+                        )
+                else:
+                    output_ids = model.generate(
+                        **inputs,
+                        max_new_tokens=80,
+                        num_beams=2,
+                        early_stopping=True
+                    )
+
+            decoded = tokenizer.batch_decode(output_ids, skip_special_tokens=True)
+            summaries.extend([s.strip() for s in decoded])
+
+        return summaries

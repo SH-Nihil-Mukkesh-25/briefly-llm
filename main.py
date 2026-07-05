@@ -1,6 +1,13 @@
+import argparse
 import json
 import os
 import sys
+
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
 
 # Reconfigure standard output streams to use UTF-8 to prevent encoding crashes on Windows
 if hasattr(sys.stdout, 'reconfigure'):
@@ -10,6 +17,7 @@ if hasattr(sys.stderr, 'reconfigure'):
 
 from ingestion.gdelt_downloader import fetch_gdelt_news
 from ingestion.article_extractor import extract_article
+from ingestion.local_dataset_loader import load_local_dataset
 
 from preprocessing.cleaner import TextCleaner
 from preprocessing.tokenizer import SentenceTokenizer
@@ -20,16 +28,62 @@ PROCESSED_OUTPUT_PATH = "data/processed/processed_articles.jsonl"
 
 
 def main():
+    parser = argparse.ArgumentParser(
+        description="Ingest and preprocess news articles (lightweight runner)."
+    )
+    parser.add_argument("--max_records", type=int, default=5,
+        help="Maximum articles to process (default: 5).")
+    parser.add_argument(
+        "--query",
+        type=str,
+        default="earthquake sourcelang:English",
+        help="GDELT v2 query string. Ignored when --local_dataset is set.",
+    )
+    parser.add_argument(
+        "--local_dataset",
+        type=str,
+        default=None,
+        metavar="PATH",
+        help=(
+            "Path to a local Parquet or JSONL dataset "
+            "(e.g. dataset/cc_news.parquet). "
+            "When set, GDELT is not contacted at all."
+        ),
+    )
+    parser.add_argument(
+        "--start_date",
+        type=str,
+        default=None,
+        metavar="YYYY-MM-DD",
+        help="Keep articles published on/after this date. Used with --local_dataset.",
+    )
+    parser.add_argument(
+        "--end_date",
+        type=str,
+        default=None,
+        metavar="YYYY-MM-DD",
+        help="Keep articles published on/before this date. Used with --local_dataset.",
+    )
+    args = parser.parse_args()
 
     os.makedirs("data/raw", exist_ok=True)
     os.makedirs("data/processed", exist_ok=True)
 
-    print("\nFetching news from GDELT...\n")
-
-    news = fetch_gdelt_news(
-        query="earthquake sourcelang:English",
-        max_records=5
-    )
+    if args.local_dataset:
+        print(f"\nUsing local dataset: {args.local_dataset}\n")
+        news = load_local_dataset(
+            path=args.local_dataset,
+            max_records=args.max_records,
+            start_date=args.start_date,
+            end_date=args.end_date,
+            language="English",
+        )
+    else:
+        print("\nFetching news from GDELT...\n")
+        news = fetch_gdelt_news(
+            query=args.query,
+            max_records=args.max_records
+        )
 
     articles = news.get("articles", [])
 
@@ -45,10 +99,10 @@ def main():
         encoding="utf-8"
     ) as processed_file:
 
-        for idx, article in enumerate(articles, start=1):
+        for idx, article in enumerate(articles[:args.max_records], start=1):
 
             print("=" * 80)
-            print(f"Article {idx}")
+            print(f"Article {idx}/{min(len(articles), args.max_records)}")
 
             title = article.get("title", "No Title")
             url = article.get("url", "")
@@ -58,7 +112,7 @@ def main():
 
             text = article.get("text")
             if text:
-                print("✅ Using Cached Text")
+                print("✅ Using Cached/Local Text")
             else:
                 text = extract_article(url)
                 if text:
@@ -153,4 +207,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    main()

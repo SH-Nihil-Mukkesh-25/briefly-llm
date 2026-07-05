@@ -1,39 +1,45 @@
 """
 llm_rag/llm_client.py
 =====================
-Lightweight Gemini API wrapper for the Briefly-LLM GraphRAG pipeline.
+Lightweight Ollama wrapper for the Briefly-LLM GraphRAG pipeline.
 
-This module is the **only** place in the project that depends on
-``google-generativeai``.  All other Member 3 modules remain purely local
-and framework-agnostic, so the LLM backend can be swapped without touching
-the retriever, prompt builder, or evaluator.
+This module is the **only** place in the project that depends on a remote/local
+LLM backend.  All other modules remain purely local and framework-agnostic, so
+the LLM backend can be swapped without touching the retriever, prompt builder,
+or evaluator.
 
-Authentication
---------------
-The Gemini API key must be available through one of the following methods
-(checked in order):
+Backend
+-------
+Calls a locally running `Ollama <https://ollama.com>`_ instance via its
+OpenAI-compatible REST API (``/api/chat``).  No API key is required —
+Ollama runs entirely on your machine.
 
-1. The ``api_key`` argument passed directly to :class:`GeminiClient`.
-2. The ``GEMINI_API_KEY`` environment variable.
-3. The ``GOOGLE_API_KEY`` environment variable (fallback).
+Configuration
+-------------
+The following environment variables are checked (via ``.env`` or the shell):
+
+* ``OLLAMA_HOST``   — Base URL of the Ollama server.
+                      Defaults to ``http://localhost:11434``.
+* ``OLLAMA_MODEL``  — Model tag to use.  Defaults to ``qwen3``.
 
 Supported Models
 ----------------
-Any model accessible via the ``google-generativeai`` SDK, e.g.
+Any model pulled via ``ollama pull <model>``, e.g.
 
-* ``gemini-2.0-flash``   (default — fast and capable)
-* ``gemini-2.0-pro``
-* ``gemini-1.5-flash``
-* ``gemini-1.5-pro``
+* ``qwen3``            (default — fast and capable, 4-bit quantised)
+* ``qwen3:8b``
+* ``llama3``
+* ``mistral``
+* ``phi3``
 
 New Dependency
 --------------
-``pip install google-generativeai``
+``pip install ollama``
 
 Usage Example
 -------------
->>> from llm_rag.llm_client import GeminiClient
->>> client = GeminiClient()                        # reads GEMINI_API_KEY from env
+>>> from llm_rag.llm_client import OllamaClient
+>>> client = OllamaClient()                      # reads OLLAMA_HOST / OLLAMA_MODEL from env
 >>> response = client.generate("Summarise the timeline of the 2026 Japan earthquake.")
 >>> print(response)
 """
@@ -44,46 +50,37 @@ import os
 from typing import Optional
 
 # Lazy import so the rest of the project stays importable even when
-# google-generativeai is not installed.
+# the ollama package is not installed.
 try:
-    import google.generativeai as genai
-    _GENAI_AVAILABLE = True
+    import ollama as _ollama_sdk
+    _OLLAMA_AVAILABLE = True
 except ImportError:
-    _GENAI_AVAILABLE = False
+    _OLLAMA_AVAILABLE = False
 
 
 # ---------------------------------------------------------------------------
 # Default generation settings
 # ---------------------------------------------------------------------------
 
-_DEFAULT_MODEL = "gemini-2.0-flash"
+_DEFAULT_MODEL = os.environ.get("OLLAMA_MODEL", "qwen3")
+_DEFAULT_HOST  = os.environ.get("OLLAMA_HOST",  "http://localhost:11434")
 
-_DEFAULT_GENERATION_CONFIG: dict = {
-    "temperature": 0.3,       # Lower temperature → more factual, less creative
-    "top_p": 0.95,
-    "top_k": 40,
-    "max_output_tokens": 1024,
-}
-
-_DEFAULT_SAFETY_SETTINGS: list[dict] = [
-    {"category": "HARM_CATEGORY_HARASSMENT",        "threshold": "BLOCK_NONE"},
-    {"category": "HARM_CATEGORY_HATE_SPEECH",       "threshold": "BLOCK_NONE"},
-    {"category": "HARM_CATEGORY_SEXUALLY_EXPLICIT", "threshold": "BLOCK_NONE"},
-    {"category": "HARM_CATEGORY_DANGEROUS_CONTENT", "threshold": "BLOCK_NONE"},
-]
+_DEFAULT_TEMPERATURE: float = 0.3
+_DEFAULT_MAX_TOKENS:  int   = 4096
 
 
-class GeminiClient:
+class OllamaClient:
     """
-    Thin wrapper around the ``google-generativeai`` SDK.
+    Thin wrapper around the ``ollama`` Python SDK.
 
     Parameters
     ----------
-    api_key : str | None
-        Gemini API key.  If not provided, the client reads
-        ``GEMINI_API_KEY`` then ``GOOGLE_API_KEY`` from the environment.
     model_name : str
-        Gemini model identifier.  Defaults to ``"gemini-2.0-flash"``.
+        Ollama model tag.  Defaults to the ``OLLAMA_MODEL`` env variable
+        (falls back to ``"qwen3"``).
+    host : str
+        Base URL of the Ollama server.  Defaults to the ``OLLAMA_HOST`` env
+        variable (falls back to ``"http://localhost:11434"``).
     temperature : float
         Sampling temperature (0.0 = deterministic, 1.0 = creative).
     max_output_tokens : int
@@ -92,53 +89,34 @@ class GeminiClient:
     Raises
     ------
     ImportError
-        If ``google-generativeai`` is not installed.
-    ValueError
-        If no API key is found.
+        If the ``ollama`` package is not installed.
+    RuntimeError
+        If the Ollama server is unreachable.
 
     Example
     -------
-    >>> client = GeminiClient(model_name="gemini-2.0-flash", temperature=0.2)
+    >>> client = OllamaClient(model_name="qwen3", temperature=0.2)
     >>> text = client.generate("What caused the Japan tsunami?")
     >>> print(text)
     """
 
     def __init__(
         self,
-        api_key: Optional[str] = None,
         model_name: str = _DEFAULT_MODEL,
-        temperature: float = 0.3,
-        max_output_tokens: int = 1024,
+        host: str = _DEFAULT_HOST,
+        temperature: float = _DEFAULT_TEMPERATURE,
+        max_output_tokens: int = _DEFAULT_MAX_TOKENS,
     ) -> None:
-        if not _GENAI_AVAILABLE:
+        if not _OLLAMA_AVAILABLE:
             raise ImportError(
-                "google-generativeai is not installed.  "
-                "Run: pip install google-generativeai"
+                "The 'ollama' package is not installed.  "
+                "Run: pip install ollama"
             )
 
-        resolved_key = (
-            api_key
-            or os.environ.get("GEMINI_API_KEY")
-            or os.environ.get("GOOGLE_API_KEY")
-        )
-        if not resolved_key:
-            raise ValueError(
-                "No Gemini API key found.  Set the GEMINI_API_KEY environment "
-                "variable or pass api_key= to GeminiClient()."
-            )
-
-        genai.configure(api_key=resolved_key)
-
-        gen_config = dict(_DEFAULT_GENERATION_CONFIG)
-        gen_config["temperature"] = temperature
-        gen_config["max_output_tokens"] = max_output_tokens
-
-        self._model = genai.GenerativeModel(
-            model_name=model_name,
-            generation_config=gen_config,
-            safety_settings=_DEFAULT_SAFETY_SETTINGS,
-        )
+        self._client = _ollama_sdk.Client(host=host)
         self.model_name = model_name
+        self._temperature = temperature
+        self._max_output_tokens = max_output_tokens
 
     # ------------------------------------------------------------------
     # Public API
@@ -146,7 +124,7 @@ class GeminiClient:
 
     def generate(self, prompt: str) -> str:
         """
-        Send ``prompt`` to Gemini and return the generated text.
+        Send ``prompt`` to the local Ollama model and return the generated text.
 
         Parameters
         ----------
@@ -161,13 +139,13 @@ class GeminiClient:
         Raises
         ------
         RuntimeError
-            If the API call fails or the model returns an empty response.
+            If the Ollama call fails or the model returns an empty response.
         ValueError
             If ``prompt`` is empty.
 
         Example
         -------
-        >>> client = GeminiClient()
+        >>> client = OllamaClient()
         >>> answer = client.generate("List the events that followed the flood.")
         >>> print(answer)
         """
@@ -175,18 +153,27 @@ class GeminiClient:
             raise ValueError("Prompt must not be empty.")
 
         try:
-            response = self._model.generate_content(prompt)
+            response = self._client.chat(
+                model=self.model_name,
+                messages=[{"role": "user", "content": prompt}],
+                options={
+                    "temperature": self._temperature,
+                    "num_predict": self._max_output_tokens,
+                    "num_ctx": 8192,
+                },
+            )
         except Exception as exc:
             raise RuntimeError(
-                f"Gemini API call failed: {exc}"
+                f"Ollama API call failed: {exc}\n"
+                "Make sure Ollama is running (`ollama serve`) and the model "
+                f"is pulled (`ollama pull {self.model_name}`)."
             ) from exc
 
-        # Extract text from response candidates.
         text = self._extract_text(response)
         if not text:
             raise RuntimeError(
-                "Gemini returned an empty response.  The prompt may have been "
-                "blocked by safety filters or the model produced no candidates."
+                "Ollama returned an empty response.  "
+                "The model may have produced no output."
             )
         return text
 
@@ -197,47 +184,53 @@ class GeminiClient:
     @staticmethod
     def _extract_text(response) -> str:
         """
-        Safely extract plain text from a ``GenerateContentResponse``.
+        Safely extract plain text from an Ollama chat response.
 
         Parameters
         ----------
         response
-            Raw response object from ``model.generate_content()``.
+            Raw response object from ``client.chat()``.
 
         Returns
         -------
         str
             Extracted text, or empty string if nothing usable.
         """
-        # Preferred: use the .text property if it exists.
+        # ollama SDK returns a dict-like object; message.content holds the text.
         try:
-            text = response.text
+            text = response.message.content
             if text:
                 return text.strip()
-        except (AttributeError, ValueError):
+        except AttributeError:
             pass
 
-        # Fallback: iterate candidates manually.
+        # Fallback: treat response as a dict.
         try:
-            for candidate in response.candidates:
-                for part in candidate.content.parts:
-                    if hasattr(part, "text") and part.text:
-                        return part.text.strip()
-        except (AttributeError, TypeError):
+            text = response["message"]["content"]
+            if text:
+                return text.strip()
+        except (KeyError, TypeError):
             pass
 
         return ""
 
     def __repr__(self) -> str:
-        return f"GeminiClient(model='{self.model_name}')"
+        return f"OllamaClient(model='{self.model_name}')"
+
+
+# ---------------------------------------------------------------------------
+# Backwards-compatibility alias
+# ---------------------------------------------------------------------------
+# Any code that still imports ``GeminiClient`` will get ``OllamaClient``.
+GeminiClient = OllamaClient
 
 
 # ---------------------------------------------------------------------------
 # Quick smoke-test
 # ---------------------------------------------------------------------------
 if __name__ == "__main__":
-    # Requires GEMINI_API_KEY in environment.
-    client = GeminiClient()
+    # Requires a running Ollama server: `ollama serve`
+    client = OllamaClient()
     print(f"Using model: {client.model_name}")
     answer = client.generate(
         "In two sentences, explain what a temporal knowledge graph is."

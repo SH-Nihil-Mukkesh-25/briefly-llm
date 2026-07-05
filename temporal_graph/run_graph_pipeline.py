@@ -11,6 +11,12 @@ import argparse
 import os
 import sys
 
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT_DIR not in sys.path:
     sys.path.append(ROOT_DIR)
@@ -80,6 +86,9 @@ def main() -> None:
     )
     args = parser.parse_args()
 
+    import time
+    t0_const = time.time()
+
     print(f"Building NetworkX graph from: {args.events_path}")
     graph = build_temporal_event_graph(
         args.events_path,
@@ -90,6 +99,8 @@ def main() -> None:
     )
 
     export_nx_to_json(graph, args.nx_out)
+    t_const = time.time() - t0_const
+
     print(f"NetworkX JSON: {args.nx_out}")
     print(f"  Nodes: {graph.number_of_nodes()}  Edges: {graph.number_of_edges()}")
 
@@ -108,8 +119,10 @@ def main() -> None:
             f"({result['nodes']} nodes, {result['edges']} edges)"
         )
 
+    t_gnn = 0.0
     if args.train_gnn:
         print("Training GNN for BEFORE/AFTER temporal link prediction...")
+        t0_gnn = time.time()
         metrics = train_temporal_link_predictor(
             GNNTrainingConfig(
                 events_path=args.events_path,
@@ -123,12 +136,20 @@ def main() -> None:
                 hidden_dim=args.gnn_hidden_dim,
             )
         )
+        t_gnn = time.time() - t0_gnn
         print(f"GNN model: {args.gnn_model_out}")
         print(f"GNN metrics: {args.gnn_metrics_out}")
         print(
             "GNN test accuracy: "
             f"{metrics['test']['accuracy']:.4f}  macro-F1: {metrics['test']['macro_f1']:.4f}"
         )
+
+    print("\n" + "=" * 40)
+    print("STAGE TIMINGS")
+    print(f"Graph Construction ...... {t_const:.2f} s")
+    if args.train_gnn:
+        print(f"GNN Training ............ {t_gnn:.2f} s")
+    print("=" * 40 + "\n")
 
 
 if __name__ == "__main__":
