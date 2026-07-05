@@ -3,6 +3,7 @@ from preprocessing.timestamp_normalizer import TimestampNormalizer
 
 try:
     import spacy
+    spacy.prefer_gpu()
     _nlp = spacy.load("en_core_web_sm")
     SPACY_AVAILABLE = True
 except Exception:
@@ -37,36 +38,46 @@ class TimeMLExtractor:
     )
 
     @staticmethod
-    def extract(text: str) -> list:
+    def extract(text_or_doc) -> list:
+        if hasattr(text_or_doc, "text"):
+            doc = text_or_doc
+            text = doc.text
+        else:
+            text = text_or_doc or ""
+            doc = None
+
         results = []
         seen = set()
 
         # --- Duration expressions first ---
-        for m in TimeMLExtractor._DURATION_PATTERN.finditer(text):
-            raw = m.group().strip()
-            if raw.lower() in seen:
-                continue
-            seen.add(raw.lower())
-            results.append({
-                "text": raw,
-                "type": "DURATION",
-                "value": raw  # durations are kept as-is
-            })
-
-        # --- spaCy DATE / TIME entities ---
-        if SPACY_AVAILABLE:
-            doc = _nlp(text)
-            for ent in doc.ents:
-                if ent.label_ not in _SPACY_TIMEX_TYPE:
-                    continue
-                raw = ent.text.strip()
+        if text:
+            for m in TimeMLExtractor._DURATION_PATTERN.finditer(text):
+                raw = m.group().strip()
                 if raw.lower() in seen:
                     continue
                 seen.add(raw.lower())
                 results.append({
                     "text": raw,
-                    "type": _SPACY_TIMEX_TYPE[ent.label_],
-                    "value": TimestampNormalizer.normalize(raw)
+                    "type": "DURATION",
+                    "value": raw  # durations are kept as-is
                 })
+
+        # --- spaCy DATE / TIME entities ---
+        if SPACY_AVAILABLE:
+            if doc is None and text and text.strip():
+                doc = _nlp(text)
+            if doc is not None:
+                for ent in doc.ents:
+                    if ent.label_ not in _SPACY_TIMEX_TYPE:
+                        continue
+                    raw = ent.text.strip()
+                    if raw.lower() in seen:
+                        continue
+                    seen.add(raw.lower())
+                    results.append({
+                        "text": raw,
+                        "type": _SPACY_TIMEX_TYPE[ent.label_],
+                        "value": TimestampNormalizer.normalize(raw)
+                    })
 
         return results

@@ -15,7 +15,7 @@ all Member 3 sub-components:
     prompts.build_temporal_prompt()       (chronological context formatting)
         │
         ▼
-    GeminiClient.generate()              (LLM response generation)
+    OllamaClient.generate()              (LLM response generation via local Ollama)
         │
         ▼
     SummaryResult                        (structured output)
@@ -28,7 +28,7 @@ Usage Example
 >>> from llm_rag.summarizer import TemporalSummarizer
 >>> summarizer = TemporalSummarizer(
 ...     graph_json_path="outputs/nx_temporal_event_graph.json",
-...     gemini_model="gemini-2.0-flash",
+...     ollama_model="qwen3",
 ... )
 >>> result = summarizer.summarize("What happened after the earthquake?")
 >>> print(result.answer)
@@ -47,7 +47,7 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
-from llm_rag.llm_client import GeminiClient
+from llm_rag.llm_client import OllamaClient
 from llm_rag.prompts import (
     build_temporal_prompt,
     extract_temporal_edges_from_subgraph,
@@ -95,6 +95,8 @@ class SummaryResult:
     prompt_used: str = ""
     latency_seconds: float = 0.0
     model_name: str = ""
+    retrieval_latency: float = 0.0
+    generation_latency: float = 0.0
 
     def __str__(self) -> str:  # noqa: D105
         return (
@@ -102,7 +104,8 @@ class SummaryResult:
             f"Events  : {self.num_events_retrieved}  "
             f"Entities: {self.num_entities_retrieved}  "
             f"Edges   : {self.num_edges_retrieved}\n"
-            f"Latency : {self.latency_seconds:.2f}s\n"
+            f"Latency : {self.latency_seconds:.2f}s  "
+            f"(Retrieval: {self.retrieval_latency:.2f}s, Generation: {self.generation_latency:.2f}s)\n"
             f"Answer  :\n{self.answer}"
         )
 
@@ -116,7 +119,7 @@ class TemporalSummarizer:
     End-to-end temporal GraphRAG summarizer.
 
     Wires together ``TemporalGraphRetriever``, ``build_temporal_prompt``,
-    and ``GeminiClient`` into a single ``summarize(query)`` call.
+    and ``OllamaClient`` into a single ``summarize(query)`` call.
 
     Parameters
     ----------
@@ -125,11 +128,12 @@ class TemporalSummarizer:
     model_name : str
         Embedding model key passed to ``EventEmbedder`` (must match the model
         used during pipeline execution — default ``"minilm"``).
-    gemini_model : str
-        Gemini model identifier.  Defaults to ``"gemini-2.0-flash"``.
-    gemini_api_key : str | None
-        Gemini API key.  Falls back to ``GEMINI_API_KEY`` / ``GOOGLE_API_KEY``
-        environment variables.
+    ollama_model : str
+        Ollama model tag.  Defaults to ``"qwen3"`` (or the ``OLLAMA_MODEL``
+        environment variable).
+    ollama_host : str
+        Base URL of the Ollama server.  Defaults to
+        ``"http://localhost:11434"`` (or the ``OLLAMA_HOST`` env variable).
     top_k_seeds : int
         Number of vector-nearest Event nodes used as BFS seeds.
     hop_depth : int
@@ -137,9 +141,9 @@ class TemporalSummarizer:
     max_events_in_prompt : int
         Maximum number of events injected into the prompt (prevents context
         overflow for large subgraphs).
-    gemini_temperature : float
+    ollama_temperature : float
         LLM temperature.  Keep low (≤0.4) for factual news summarisation.
-    gemini_max_tokens : int
+    ollama_max_tokens : int
         Maximum output tokens from the LLM.
 
     Example
@@ -155,13 +159,13 @@ class TemporalSummarizer:
         self,
         graph_json_path: str = "outputs/nx_temporal_event_graph.json",
         model_name: str = "minilm",
-        gemini_model: str = "gemini-2.0-flash",
-        gemini_api_key: Optional[str] = None,
+        ollama_model: str = os.environ.get("OLLAMA_MODEL", "qwen3"),
+        ollama_host: str = os.environ.get("OLLAMA_HOST", "http://localhost:11434"),
         top_k_seeds: int = 5,
         hop_depth: int = 2,
         max_events_in_prompt: int = 20,
-        gemini_temperature: float = 0.3,
-        gemini_max_tokens: int = 1024,
+        ollama_temperature: float = 0.3,
+        ollama_max_tokens: int = 1024,
     ) -> None:
         self._retriever = TemporalGraphRetriever(
             graph_json_path=graph_json_path,
@@ -169,11 +173,11 @@ class TemporalSummarizer:
             top_k_seeds=top_k_seeds,
             hop_depth=hop_depth,
         )
-        self._llm = GeminiClient(
-            api_key=gemini_api_key,
-            model_name=gemini_model,
-            temperature=gemini_temperature,
-            max_output_tokens=gemini_max_tokens,
+        self._llm = OllamaClient(
+            model_name=ollama_model,
+            host=ollama_host,
+            temperature=ollama_temperature,
+            max_output_tokens=ollama_max_tokens,
         )
         self._max_events_in_prompt = max_events_in_prompt
 
@@ -245,9 +249,12 @@ class TemporalSummarizer:
             temporal_edges=temporal_edges,
             max_events=self._max_events_in_prompt,
         )
+        t_retrieval = time.time() - t_start
 
         # --- Stage 3: LLM Generation ---
+        t_gen_start = time.time()
         answer = self._llm.generate(prompt)
+        t_generation = time.time() - t_gen_start
 
         latency = time.time() - t_start
 
@@ -261,6 +268,8 @@ class TemporalSummarizer:
             prompt_used=prompt if include_prompt_in_result else "",
             latency_seconds=latency,
             model_name=self._llm.model_name,
+            retrieval_latency=t_retrieval,
+            generation_latency=t_generation,
         )
 
     def batch_summarize(
@@ -306,6 +315,8 @@ class TemporalSummarizer:
 # Quick smoke-test
 # ---------------------------------------------------------------------------
 if __name__ == "__main__":
+    # Requires a running Ollama server: `ollama serve`
+    # and the model pulled:           `ollama pull qwen3`
     summarizer = TemporalSummarizer(
         graph_json_path="outputs/nx_temporal_event_graph.json",
     )

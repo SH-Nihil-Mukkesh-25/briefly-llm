@@ -14,7 +14,7 @@ This script ties together the full Member 3 stack:
     build_temporal_prompt    (chronological context → temporal prompt)
         │
         ▼
-    GeminiClient             (Gemini API → generated answer)
+    OllamaClient             (local Ollama LLM → generated answer)
         │
         ▼
     RAGEvaluator             (ROUGE / BERTScore / token-F1 / event-F1)
@@ -29,14 +29,14 @@ Prerequisites
    ```
    python temporal_graph/run_graph_pipeline.py
    ```
-3. Set your Gemini API key:
+3. Make sure Ollama is running and the model is pulled:
    ```
-   $env:GEMINI_API_KEY = "YOUR_KEY"          # PowerShell
-   export GEMINI_API_KEY="YOUR_KEY"           # bash / zsh
+   ollama pull qwen3
+   ollama serve
    ```
 4. Install new dependencies:
    ```
-   pip install google-generativeai rouge-score bert-score
+   pip install ollama rouge-score bert-score
    ```
 
 Usage Examples
@@ -55,7 +55,7 @@ Batch mode (queries from a JSON file):
         --batch_file eval_queries.json \\
         --batch_out  outputs/eval_results.json
 
-Verbose mode (show the full prompt sent to Gemini):
+Verbose mode (show the full prompt sent to the LLM):
     python run_rag_pipeline.py --query "Describe the flood events." --verbose
 
 Adjust retrieval:
@@ -63,7 +63,7 @@ Adjust retrieval:
         --query "What led to the cyclone?" \\
         --top_k 7 \\
         --hop_depth 3 \\
-        --gemini_model gemini-2.0-pro
+        --ollama_model qwen3:8b
 
 Batch JSON file format
 ----------------------
@@ -88,6 +88,12 @@ import argparse
 import json
 import os
 import sys
+
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
 import time
 
 # Ensure the project root is importable.
@@ -332,10 +338,16 @@ def _build_parser() -> argparse.ArgumentParser:
 
     # LLM settings
     parser.add_argument(
-        "--gemini_model",
+        "--ollama_model",
         type=str,
-        default="gemini-2.0-flash",
-        help="Gemini model name (default: gemini-2.0-flash).",
+        default=os.environ.get("OLLAMA_MODEL", "qwen3"),
+        help="Ollama model tag (default: qwen3, or OLLAMA_MODEL env var).",
+    )
+    parser.add_argument(
+        "--ollama_host",
+        type=str,
+        default=os.environ.get("OLLAMA_HOST", "http://localhost:11434"),
+        help="Ollama server URL (default: http://localhost:11434, or OLLAMA_HOST env var).",
     )
     parser.add_argument(
         "--temperature",
@@ -346,14 +358,8 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--max_tokens",
         type=int,
-        default=1024,
-        help="Maximum output tokens from the LLM (default: 1024).",
-    )
-    parser.add_argument(
-        "--gemini_api_key",
-        type=str,
-        default=None,
-        help="Gemini API key. Falls back to GEMINI_API_KEY env var.",
+        default=4096,
+        help="Maximum output tokens from the LLM (default: 4096).",
     )
 
     # Evaluation (single-query mode)
@@ -390,7 +396,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--verbose", "-v",
         action="store_true",
-        help="Print the full prompt sent to Gemini.",
+        help="Print the full prompt sent to the LLM.",
     )
 
     return parser
@@ -414,13 +420,13 @@ def main() -> None:
         summarizer = TemporalSummarizer(
             graph_json_path=args.graph_path,
             model_name="minilm",
-            gemini_model=args.gemini_model,
-            gemini_api_key=args.gemini_api_key,
+            ollama_model=args.ollama_model,
+            ollama_host=args.ollama_host,
             top_k_seeds=args.top_k,
             hop_depth=args.hop_depth,
             max_events_in_prompt=args.max_events,
-            gemini_temperature=args.temperature,
-            gemini_max_tokens=args.max_tokens,
+            ollama_temperature=args.temperature,
+            ollama_max_tokens=args.max_tokens,
         )
     except FileNotFoundError as exc:
         print(f"\n❌ {exc}\n")
@@ -445,7 +451,7 @@ def main() -> None:
         return
 
     # ---- Single query mode ----
-    print(f"🤖 Querying Gemini ({args.gemini_model}) …")
+    print(f"🤖 Querying Ollama ({args.ollama_model}) …")
     try:
         result = summarizer.summarize(
             args.query,
@@ -456,6 +462,12 @@ def main() -> None:
         sys.exit(1)
 
     _print_result(result, verbose=args.verbose)
+
+    print("\n" + "=" * 40)
+    print("STAGE TIMINGS")
+    print(f"GraphRAG ................. {result.retrieval_latency:.2f} s")
+    print(f"LLM ...................... {result.generation_latency:.2f} s")
+    print("=" * 40 + "\n")
 
     # Optional evaluation
     if args.reference:

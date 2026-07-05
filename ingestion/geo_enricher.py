@@ -31,6 +31,10 @@ class GeoEnricher:
         Returns a dict with lat, lon, country_code for a location name.
         Returns an empty dict if geocoding fails or geopy is not installed.
         """
+        import os
+        if os.environ.get("OFFLINE_GEO", "true").lower() == "true":
+            return {}
+
         if not GEOPY_AVAILABLE:
             return {}
 

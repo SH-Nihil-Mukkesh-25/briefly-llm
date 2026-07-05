@@ -1,6 +1,6 @@
 # Briefly-LLM
 
-Briefly-LLM is a modular research pipeline for news ingestion, preprocessing, event extraction, embeddings, temporal graph construction, and **LLM-powered temporal summarisation**. It collects articles from GDELT, extracts article text, runs local NLP/SLM components, builds a temporal event graph, and uses a Retrieval-Augmented Generation (RAG) system backed by Gemini to answer temporal queries over the event graph.
+Briefly-LLM is a modular research pipeline for news ingestion, preprocessing, event extraction, embeddings, temporal graph construction, and **LLM-powered temporal summarisation**. It collects articles from GDELT, extracts article text, runs local NLP/SLM components, builds a temporal event graph, and uses a Retrieval-Augmented Generation (RAG) system backed by a **local Ollama LLM (qwen3)** to answer temporal queries over the event graph. No cloud API keys are required — the entire pipeline runs offline.
 
 The project is useful for research on hybrid LLM-based news summarisation, event intelligence, temporal reasoning, and graph-based analysis of real-world news streams.
 
@@ -14,7 +14,7 @@ The project is useful for research on hybrid LLM-based news summarisation, event
 6. Writes complete JSONL outputs for downstream use.
 7. Builds a temporal event graph with NetworkX and optionally exports it to Neo4j.
 8. Performs hybrid vector + graph retrieval over the temporal event graph to find query-relevant event subgraphs.
-9. Generates temporal-aware summaries using Gemini (RAG pipeline) grounded in BEFORE / AFTER / SIMILAR relations.
+9. Generates temporal-aware summaries using a local Ollama LLM (`qwen3` by default) via the RAG pipeline, grounded in BEFORE / AFTER / SIMILAR relations.
 10. Evaluates generated summaries using ROUGE, BERTScore, token-level F1, and event-extraction F1.
 
 ## Project Team Responsibilities
@@ -81,7 +81,7 @@ Each member consumes only stable file-based outputs from the previous stage, so 
 **Member 3 — LLM / RAG / Evaluation**
 - Hybrid vector + graph retriever: cosine-similarity seed selection over event embeddings, then BFS expansion through temporal and semantic edges.
 - Temporal-aware prompt engineering that injects events in strict chronological order with explicit BEFORE / AFTER relation labels.
-- Gemini (gemini-2.0-flash) LLM integration for grounded news summarisation.
+- Local Ollama LLM integration (`qwen3` by default) for grounded news summarisation — fully offline, no API key required.
 - Evaluation suite: ROUGE-1/2/L, BERTScore, token-level Precision/Recall/F1, and event-extraction F1.
 - CLI (`run_rag_pipeline.py`) with single-query and batch evaluation modes.
 - Component verification script for all major modules.
@@ -299,7 +299,7 @@ sequenceDiagram
 | Article extraction | `trafilatura` | 1 | Main article text extraction |
 | Geocoding | OpenStreetMap Nominatim | 1 | Location to coordinates |
 | Graph database | Neo4j | 2 | Optional persistent graph storage |
-| LLM backend | `gemini-2.0-flash` (default) | 3 | Temporal news summarisation via Gemini API |
+| LLM backend | `qwen3` via Ollama (default) | 3 | Temporal news summarisation — fully local, no API key needed |
 | Semantic evaluation | BERTScore (auto BERT) | 3 | Semantic similarity between generated and reference text |
 
 ## Installation
@@ -336,6 +336,12 @@ Install dependencies:
 pip install -r requirements.txt
 ```
 
+For GPU acceleration (NVIDIA RTX 5060 / Blackwell `sm_120` support), install the CUDA 12.8 enabled PyTorch nightly build:
+
+```bash
+pip install --pre torch --index-url https://download.pytorch.org/whl/nightly/cu128 --force-reinstall
+```
+
 Download the spaCy English model:
 
 ```bash
@@ -344,30 +350,115 @@ python -m spacy download en_core_web_sm
 
 The first run may also download Hugging Face, sentence-transformers, and NLTK assets.
 
+
 ## Quick Start
 
-Run the full extraction pipeline:
+### Local Dataset Mode (Offline, Reproducible & Rate-Limit-Free)
+
+To run the pipeline entirely offline without hitting GDELT API rate limits or OpenStreetMap geocoding delays, download the CC-News dataset once:
 
 ```bash
-python run_full_pipeline.py
+# Download a 1,000 article English news sample from Common Crawl/Hugging Face
+python dataset/download_cc_news.py --max_articles 1000
 ```
 
-Run a fresh GDELT download and preprocessing pass:
+Then run the pipeline using the `--local_dataset` flag. It bypasses GDELT, reads from the local Parquet file, and runs fully offline:
 
 ```bash
-python run_full_pipeline.py --force_rebuild_processed
+python run_full_pipeline.py --local_dataset dataset/cc_news.parquet --max_records 100 --force_rebuild_processed
 ```
 
-Run a custom query:
+### Step 1 — Fetch from GDELT & Run NLP Extraction (Online Mode)
+
+Fetch 20 earthquake articles from the GDELT v2 API, extract full article text, and run the complete NLP/SLM pipeline:
 
 ```bash
-python run_full_pipeline.py --query "flood sourcelang:English" --max_records 10 --force_rebuild_processed
+python run_full_pipeline.py --query "earthquake sourcelang:English" --max_records 20 --force_rebuild_processed
 ```
 
-Run only the basic ingestion/preprocessing pipeline:
+Other useful queries:
 
 ```bash
+# Floods
+python run_full_pipeline.py --query "flood sourcelang:English" --max_records 20 --force_rebuild_processed
+
+# Conflict
+python run_full_pipeline.py --query "attack protest sourcelang:English" --max_records 20 --force_rebuild_processed
+
+# Basic ingestion only (no NLP extraction)
 python main.py
+```
+
+**Outputs:**
+
+```text
+data/raw/raw_articles.jsonl
+data/processed/processed_articles.jsonl
+outputs/events.jsonl          ← input for Step 2
+outputs/full_pipeline.jsonl
+```
+
+### GPU Acceleration & Stage Timings
+
+When CUDA is available, all compatible deep learning components (BERT, DistilBERT, FLAN-T5, SentenceTransformer MiniLM, PyTorch Geometric GNN, and Ollama Qwen3:8B) automatically run on the GPU. Timings for each major stage are printed at the end of the script execution:
+
+```text
+========================================
+STAGE TIMINGS
+Preprocessing ............ 0.12 s
+Event Detection ......... 47.11 s
+Embeddings .............. 11.70 s
+========================================
+```
+
+### Step 2 — Build the Temporal Knowledge Graph
+
+```bash
+python temporal_graph/run_graph_pipeline.py
+```
+
+With custom settings:
+
+```bash
+python temporal_graph/run_graph_pipeline.py --window_days 14 --similarity_top_k 5 --similarity_threshold 0.7
+```
+
+Optionally train the GNN for BEFORE/AFTER link prediction:
+
+```bash
+python temporal_graph/run_graph_pipeline.py --train_gnn
+```
+
+**Output:**
+
+```text
+outputs/nx_temporal_event_graph.json   ← input for Step 3
+```
+
+### Step 3 — Run the RAG Pipeline (Ollama + qwen3)
+
+Make sure Ollama is running first:
+
+```bash
+ollama serve
+```
+
+Then run a single query:
+
+```bash
+python run_rag_pipeline.py --query "What happened after the earthquake?"
+```
+
+### Full Pipeline at a Glance
+
+```text
+GDELT API (free, no key)
+   ↓
+run_full_pipeline.py          → outputs/events.jsonl
+   ↓
+temporal_graph/run_graph_pipeline.py  → outputs/nx_temporal_event_graph.json
+   ↓
+run_rag_pipeline.py + Ollama (qwen3)  → answer + ROUGE/BERTScore/F1 metrics
 ```
 
 Run component checks:
@@ -643,27 +734,50 @@ python temporal_graph/run_graph_pipeline.py --export_neo4j --neo4j_clear
 
 ### Prerequisites
 
-Install the three new dependencies:
+Install the RAG and evaluation dependencies:
 
 ```bash
-pip install google-generativeai rouge-score bert-score
+pip install ollama rouge-score bert-score
 ```
 
-Set your Gemini API key.
+Install and start Ollama, then pull the default model:
+
+```bash
+# Install Ollama from https://ollama.com then:
+ollama pull qwen3
+ollama serve
+```
+
+Copy the provided `.env.example` to `.env` (loaded automatically at runtime):
+
+```bash
+cp .env.example .env
+```
+
+The `.env` file controls which Ollama server and model are used:
+
+```env
+OLLAMA_HOST=http://localhost:11434
+OLLAMA_MODEL=qwen3
+```
+
+To override without editing `.env`, set environment variables in your terminal session.
 
 Windows PowerShell:
 
 ```powershell
-$env:GEMINI_API_KEY = "your_gemini_key"
+$env:OLLAMA_HOST  = "http://localhost:11434"
+$env:OLLAMA_MODEL = "qwen3"
 ```
 
 macOS/Linux:
 
 ```bash
-export GEMINI_API_KEY="your_gemini_key"
+export OLLAMA_HOST=http://localhost:11434
+export OLLAMA_MODEL=qwen3
 ```
 
-Build both upstream outputs first (see sections above).
+Build both upstream outputs first (Steps 1 and 2 above).
 
 ### Single query
 
@@ -681,7 +795,7 @@ python run_rag_pipeline.py \
   --skip_bertscore
 ```
 
-### Verbose mode (inspect full prompt sent to Gemini)
+### Verbose mode (inspect the full prompt sent to the LLM)
 
 ```bash
 python run_rag_pipeline.py --query "What caused the flood?" --verbose
@@ -721,7 +835,7 @@ python run_rag_pipeline.py \
 | `--top_k` | `5` | Number of seed Event nodes (vector search) |
 | `--hop_depth` | `2` | BFS expansion depth from seeds |
 | `--max_events` | `20` | Maximum events injected into the prompt |
-| `--gemini_model` | `gemini-2.0-flash` | Gemini model name |
+| `--ollama_model` | `qwen3` | Ollama model tag (any model pulled via `ollama pull`) |
 | `--temperature` | `0.3` | LLM sampling temperature |
 | `--max_tokens` | `1024` | Maximum output tokens |
 | `--reference` | — | Human reference text for evaluation |
@@ -767,7 +881,7 @@ python -m llm_rag.retriever
 # Prompt builder — prints a sample formatted prompt
 python -m llm_rag.prompts
 
-# Gemini client — sends a single test prompt (requires GEMINI_API_KEY)
+# Ollama client — sends a single test prompt (requires `ollama serve` + model pulled)
 python -m llm_rag.llm_client
 
 # Summarizer — runs the full pipeline end-to-end
@@ -824,10 +938,10 @@ The cache is converted into the same article shape expected by the pipeline.
 - Add graph visualization notebooks or a Streamlit dashboard.
 - Add mocked unit tests for faster CI.
 - Add a config file for model choices, GDELT query presets, and graph thresholds.
-- Swap `GeminiClient` for a local Ollama backend to make the full pipeline offline.
+- Swap the Ollama model by changing `OLLAMA_MODEL` in `.env` (e.g. `llama3`, `mistral`, `phi3`).
 - Add a FAISS index over event embeddings for faster retrieval on very large event sets.
 - Extend `RAGEvaluator` to support human-in-the-loop annotation files.
 
 ## Research Context
 
-Briefly-LLM is the complete three-member implementation of a hybrid LLM-based news summarisation workflow. Member 1 provides structured event extraction, Member 2 provides temporal graph reasoning, and Member 3 closes the loop with Retrieval-Augmented Generation: a user query is embedded, semantically matched to graph events, expanded through temporal edges, and sent to Gemini for a grounded, chronologically-ordered summary. The pipeline is fully local except for the Gemini API call, requires no paid embeddings or vector databases, and produces quantitatively evaluated summaries via ROUGE, BERTScore, and event-extraction metrics.
+Briefly-LLM is the complete three-member implementation of a hybrid LLM-based news summarisation workflow. Member 1 provides structured event extraction, Member 2 provides temporal graph reasoning, and Member 3 closes the loop with Retrieval-Augmented Generation: a user query is embedded, semantically matched to graph events, expanded through temporal edges, and answered by a local Ollama LLM (`qwen3` by default) for a grounded, chronologically-ordered summary. The pipeline is **entirely local and offline** — it uses GDELT (free, no key), local transformer models, and a local Ollama LLM. No paid APIs or cloud services are required. Summaries are evaluated quantitatively via ROUGE, BERTScore, and event-extraction metrics.
