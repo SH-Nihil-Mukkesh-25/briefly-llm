@@ -36,3 +36,9 @@ bert-score               # BERTScore semantic evaluation (evaluation/metrics.py)
 # ── Local Dataset (offline ingestion) ───────────────────────────────────────
 datasets                 # HuggingFace datasets library (dataset/download_cc_news.py)
 pyarrow                  # Parquet read/write (ingestion/local_dataset_loader.py)
+
+# ── GUI (Streamlit Research Interface) ─────────────────────────────────
+streamlit                # Interactive web app framework (streamlit_app.py)
+pyvis                    # NetworkX → interactive HTML graph (components/graph_renderer.py)
+plotly                   # Timeline & chart visualisation (ui/timeline_view.py)
+groq                     # Groq cloud LLM provider SDK (llm_rag/groq_client.py)

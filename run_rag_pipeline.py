@@ -344,6 +344,19 @@ def _build_parser() -> argparse.ArgumentParser:
 
     # LLM settings
     parser.add_argument(
+        "--provider",
+        type=str,
+        default=os.environ.get("LLM_PROVIDER", "ollama"),
+        choices=["ollama", "groq"],
+        help="LLM provider (default: ollama, or LLM_PROVIDER env var).",
+    )
+    parser.add_argument(
+        "--model",
+        type=str,
+        default=None,
+        help="Model name override (takes priority over --ollama_model).",
+    )
+    parser.add_argument(
         "--ollama_model",
         type=str,
         default=os.environ.get("OLLAMA_MODEL", "qwen3"),
@@ -354,6 +367,12 @@ def _build_parser() -> argparse.ArgumentParser:
         type=str,
         default=os.environ.get("OLLAMA_HOST", "http://localhost:11434"),
         help="Ollama server URL (default: http://localhost:11434, or OLLAMA_HOST env var).",
+    )
+    parser.add_argument(
+        "--groq_api_key",
+        type=str,
+        default=None,
+        help="Groq API key (default: GROQ_API_KEY env var).",
     )
     parser.add_argument(
         "--temperature",
@@ -433,6 +452,9 @@ def main() -> None:
             max_events_in_prompt=args.max_events,
             ollama_temperature=args.temperature,
             ollama_max_tokens=args.max_tokens,
+            llm_provider=args.provider,
+            llm_model=args.model,
+            groq_api_key=args.groq_api_key,
         )
     except FileNotFoundError as exc:
         print(f"\n❌ {exc}\n")
@@ -457,7 +479,8 @@ def main() -> None:
         return
 
     # ---- Single query mode ----
-    print(f"🤖 Querying Ollama ({args.ollama_model}) …")
+    resolved_model = args.model or args.ollama_model
+    print(f"🤖 Querying {args.provider.capitalize()} ({resolved_model}) …")
     try:
         result = summarizer.summarize(
             args.query,

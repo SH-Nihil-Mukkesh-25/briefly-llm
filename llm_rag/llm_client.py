@@ -47,7 +47,14 @@ Usage Example
 from __future__ import annotations
 
 import os
+import time
 from typing import Optional
+
+from llm_rag.base_client import (
+    BaseLLMClient,
+    GenerationResult,
+    register_provider,
+)
 
 # Lazy import so the rest of the project stays importable even when
 # the ollama package is not installed.
@@ -69,7 +76,7 @@ _DEFAULT_TEMPERATURE: float = 0.3
 _DEFAULT_MAX_TOKENS:  int   = 4096
 
 
-class OllamaClient:
+class OllamaClient(BaseLLMClient):
     """
     Thin wrapper around the ``ollama`` Python SDK.
 
@@ -106,6 +113,7 @@ class OllamaClient:
         host: str = _DEFAULT_HOST,
         temperature: float = _DEFAULT_TEMPERATURE,
         max_output_tokens: int = _DEFAULT_MAX_TOKENS,
+        **kwargs,  # absorb unknown kwargs for factory compatibility
     ) -> None:
         if not _OLLAMA_AVAILABLE:
             raise ImportError(
@@ -178,6 +186,44 @@ class OllamaClient:
         return text
 
     # ------------------------------------------------------------------
+    # BaseLLMClient — rich interface
+    # ------------------------------------------------------------------
+
+    def generate_with_metadata(self, prompt: str) -> GenerationResult:
+        """Send *prompt* to Ollama and return a ``GenerationResult``.
+
+        Wraps the existing ``generate()`` call and captures timing.
+        Ollama does not expose token counts in its chat response, so
+        those fields remain ``None``.
+        """
+        t_start = time.time()
+        text = self.generate(prompt)
+        latency = time.time() - t_start
+
+        return GenerationResult(
+            text=text,
+            provider="ollama",
+            model=self.model_name,
+            latency_seconds=round(latency, 3),
+            input_tokens=None,
+            output_tokens=None,
+            total_tokens=None,
+            finish_reason="stop",
+        )
+
+    # ------------------------------------------------------------------
+    # Properties
+    # ------------------------------------------------------------------
+
+    @property
+    def provider_name(self) -> str:
+        return "ollama"
+
+    @property
+    def model_display_name(self) -> str:
+        return self.model_name
+
+    # ------------------------------------------------------------------
     # Private helpers
     # ------------------------------------------------------------------
 
@@ -223,6 +269,12 @@ class OllamaClient:
 # ---------------------------------------------------------------------------
 # Any code that still imports ``GeminiClient`` will get ``OllamaClient``.
 GeminiClient = OllamaClient
+
+
+# ---------------------------------------------------------------------------
+# Auto-register on import
+# ---------------------------------------------------------------------------
+register_provider("ollama", OllamaClient)
 
 
 # ---------------------------------------------------------------------------

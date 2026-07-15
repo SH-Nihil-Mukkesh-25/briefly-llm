@@ -24,9 +24,6 @@ from extraction.flan_summarizer import FlanSummarizer
 from extraction.ner import NERExtractor
 from extraction.relation_extractor import RelationExtractor
 from extraction.timeml_extractor import TimeMLExtractor
-from ingestion.article_extractor import extract_article
-from ingestion.gdelt_downloader import fetch_gdelt_news
-from ingestion.local_dataset_loader import load_local_dataset
 from ingestion.geo_enricher import GeoEnricher
 from preprocessing.cleaner import TextCleaner
 from preprocessing.sentiment_analyzer import SentimentAnalyzer
@@ -65,39 +62,65 @@ def _write_jsonl_line(f, record: dict) -> None:
     f.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
-def _build_processed_dataset(max_records: int, query: str) -> list[dict]:
-    print("\nFetching news from GDELT...\n")
-    news = fetch_gdelt_news(query=query, max_records=max_records)
-    articles = news.get("articles", [])
-    print(f"Found {len(articles)} articles\n")
+def _create_ingestion_provider(args) -> "BaseIngestionProvider":
+    """Create the appropriate ingestion provider based on CLI arguments.
 
+    When ``--local_dataset`` is set, always uses ``LocalDatasetProvider``
+    (never contacts GDELT).  Otherwise uses ``GDELTIngestionProvider``.
+    """
+    from ingestion.providers import (
+        GDELTIngestionProvider,
+        LocalDatasetProvider,
+    )
+
+    if args.local_dataset:
+        return LocalDatasetProvider(
+            path=args.local_dataset,
+            max_records=args.max_records,
+            start_date=args.start_date,
+            end_date=args.end_date,
+            language="English",
+        )
+    else:
+        return GDELTIngestionProvider(
+            query=args.query,
+            max_records=args.max_records,
+        )
+
+
+def _preprocess_articles(raw_articles: list[dict]) -> list[dict]:
+    """Shared preprocessing pipeline for articles from ANY provider.
+
+    Takes raw articles (with ``title``, ``url``, ``text``, ``published``,
+    ``source``, ``language``) and returns processed records with
+    ``clean_text`` and ``sentences`` added.
+
+    Also writes ``RAW_OUTPUT_PATH`` and ``PROCESSED_OUTPUT_PATH`` for
+    downstream consumption.
+
+    This is the single path for preprocessing — no duplicated logic.
+    """
     processed_records: list[dict] = []
 
     with open(RAW_OUTPUT_PATH, "w", encoding="utf-8") as raw_file, open(
         PROCESSED_OUTPUT_PATH, "w", encoding="utf-8"
     ) as processed_file:
-        for idx, article in enumerate(articles, start=1):
+        for idx, article in enumerate(raw_articles, start=1):
             print("=" * 80)
-            print(f"Article {idx}")
+            print(f"Article {idx}/{len(raw_articles)}")
 
             title = article.get("title", "No Title")
             url = article.get("url", "")
-
-            text = article.get("text")
-            if text:
-                print("✅ Using cached text")
-            else:
-                text = extract_article(url)
-                if text:
-                    print("✅ Extraction success")
+            text = (article.get("text") or "").strip()
+            published = article.get("published", "")
+            source = article.get("source", "")
+            language = article.get("language", "English")
 
             if not text:
-                print("❌ Extraction failed")
+                print("❌ Empty text — skipping")
                 continue
 
-            published = article.get("seendate", "")
-            source = article.get("domain", "")
-            language = article.get("language", "")
+            print(f"✅ {title[:60]}…" if len(title) > 60 else f"✅ {title}")
 
             _write_jsonl_line(
                 raw_file,
@@ -126,75 +149,7 @@ def _build_processed_dataset(max_records: int, query: str) -> list[dict]:
             _write_jsonl_line(processed_file, processed_record)
             processed_records.append(processed_record)
 
-    print("\nProcessed dataset saved to:")
-    print(PROCESSED_OUTPUT_PATH)
-    return processed_records
-
-
-def _build_processed_dataset_from_news(
-    news: dict,
-    max_records: int,
-) -> list[dict]:
-    """
-    Process articles from a local dataset (already have full text).
-    Skips ``trafilatura`` URL extraction — all text is already present.
-    Writes the same ``RAW_OUTPUT_PATH`` and ``PROCESSED_OUTPUT_PATH`` files
-    as ``_build_processed_dataset()`` so the rest of the pipeline is unchanged.
-    """
-    articles = news.get("articles", [])
-    print(f"Found {len(articles)} articles in local dataset\n")
-
-    processed_records: list[dict] = []
-
-    with open(RAW_OUTPUT_PATH, "w", encoding="utf-8") as raw_file, open(
-        PROCESSED_OUTPUT_PATH, "w", encoding="utf-8"
-    ) as processed_file:
-        for idx, article in enumerate(articles[:max_records], start=1):
-            print("=" * 80)
-            print(f"Article {idx}/{min(len(articles), max_records)}")
-
-            title    = article.get("title",    "No Title")
-            url      = article.get("url",      "")
-            text     = article.get("text",     "").strip()
-            published = article.get("seendate", "")
-            source   = article.get("domain",   "")
-            language = article.get("language", "English")
-
-            if not text:
-                print("❌ Empty text — skipping")
-                continue
-
-            print("✅ Local text")
-
-            _write_jsonl_line(
-                raw_file,
-                {
-                    "title":    title,
-                    "url":      url,
-                    "published": published,
-                    "source":   source,
-                    "language": language,
-                    "text":     text,
-                },
-            )
-
-            clean_text = TextCleaner.clean_text(text)
-            sentences  = SentenceTokenizer.split_sentences(clean_text)
-
-            processed_record = {
-                "title":      title,
-                "url":        url,
-                "published":  published,
-                "source":     source,
-                "language":   language,
-                "clean_text": clean_text,
-                "sentences":  sentences,
-            }
-            _write_jsonl_line(processed_file, processed_record)
-            processed_records.append(processed_record)
-
-    print("\nProcessed dataset saved to:")
-    print(PROCESSED_OUTPUT_PATH)
+    print(f"\nProcessed {len(processed_records)} articles → {PROCESSED_OUTPUT_PATH}")
     return processed_records
 
 
@@ -387,25 +342,19 @@ def main() -> None:
         print(f"Loading processed dataset from: {PROCESSED_OUTPUT_PATH}")
         processed_records = _read_jsonl(PROCESSED_OUTPUT_PATH)
         t_pre = time.time() - t0_pre
-    elif args.local_dataset:
-        # ---- Offline path: read from local dataset, skip GDELT ----
-        print(f"\nUsing local dataset: {args.local_dataset}\n")
-        news = load_local_dataset(
-            path=args.local_dataset,
-            max_records=args.max_records,
-            start_date=args.start_date,
-            end_date=args.end_date,
-            language="English",
-        )
-        processed_records = _build_processed_dataset_from_news(
-            news=news, max_records=args.max_records
-        )
-        t_pre = time.time() - t0_pre
     else:
-        # ---- Online path: fetch from GDELT (original behaviour) ----
-        processed_records = _build_processed_dataset(
-            max_records=args.max_records, query=args.query
-        )
+        # ---- Provider-based ingestion ----
+        provider = _create_ingestion_provider(args)
+        print(f"\n[Ingestion] Provider: {provider.name}")
+        if args.local_dataset:
+            print(f"[Ingestion] Source: {args.local_dataset}")
+            print("[Ingestion] GDELT will NOT be contacted.\n")
+        else:
+            print(f"[Ingestion] Query: {args.query}")
+            print("[Ingestion] Fetching from GDELT API.\n")
+
+        raw_articles = provider.ingest()
+        processed_records = _preprocess_articles(raw_articles)
         t_pre = time.time() - t0_pre
 
     if not processed_records:

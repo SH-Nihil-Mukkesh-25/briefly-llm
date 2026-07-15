@@ -55,7 +55,7 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 from llm_rag.deduplicator import EventDeduplicator
-from llm_rag.llm_client import OllamaClient
+from llm_rag.base_client import create_llm_client
 from llm_rag.prompts import (
     build_temporal_prompt,
     extract_temporal_edges_from_subgraph,
@@ -110,6 +110,7 @@ class SummaryResult:
     retrieval_latency: float = 0.0
     generation_latency: float = 0.0
     retrieval_explanation: Optional[RetrievalExplanation] = None
+    provider_name: str = ""
 
     def __str__(self) -> str:  # noqa: D105
         return (
@@ -183,6 +184,9 @@ class TemporalSummarizer:
         ollama_temperature: float = 0.3,
         ollama_max_tokens: int = 1024,
         top_k_after_ranking: int = 15,
+        llm_provider: str = os.environ.get("LLM_PROVIDER", "ollama"),
+        llm_model: Optional[str] = None,
+        groq_api_key: Optional[str] = None,
     ) -> None:
         self._retriever = TemporalGraphRetriever(
             graph_json_path=graph_json_path,
@@ -190,12 +194,25 @@ class TemporalSummarizer:
             top_k_seeds=top_k_seeds,
             hop_depth=hop_depth,
         )
-        self._llm = OllamaClient(
-            model_name=ollama_model,
-            host=ollama_host,
-            temperature=ollama_temperature,
-            max_output_tokens=ollama_max_tokens,
-        )
+
+        # Resolve model name: explicit llm_model > legacy ollama_model > default
+        resolved_model = llm_model or ollama_model
+
+        # Build kwargs for the provider factory
+        llm_kwargs: dict = {
+            "model_name": resolved_model,
+            "temperature": ollama_temperature,
+            "max_output_tokens": ollama_max_tokens,
+        }
+        if llm_provider == "ollama":
+            llm_kwargs["host"] = ollama_host
+        elif llm_provider == "groq":
+            if groq_api_key:
+                llm_kwargs["api_key"] = groq_api_key
+            # If no key provided, GroqClient falls back to GROQ_API_KEY env var
+
+        self._llm = create_llm_client(llm_provider, **llm_kwargs)
+
         self._deduplicator = EventDeduplicator()
         self._ranker = EventRanker(top_k=top_k_after_ranking)
         self._max_events_in_prompt = max_events_in_prompt
@@ -355,6 +372,7 @@ class TemporalSummarizer:
                 retrieval_latency=t_retrieval,
                 generation_latency=0.0,
                 retrieval_explanation=retrieval_explanation,
+                provider_name=self._llm.provider_name,
             )
 
         # --- Stage 5: LLM Generation ---
@@ -377,6 +395,7 @@ class TemporalSummarizer:
             retrieval_latency=t_retrieval,
             generation_latency=t_generation,
             retrieval_explanation=retrieval_explanation,
+            provider_name=self._llm.provider_name,
         )
 
     def batch_summarize(
