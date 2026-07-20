@@ -116,8 +116,8 @@ def render_sidebar() -> dict:
 
         if provider_key == "ollama":
             # Ollama model selector
-            ollama_models = SUPPORTED_MODELS.get("ollama", ["qwen3"])
-            default_ollama = os.environ.get("OLLAMA_MODEL", "qwen3")
+            ollama_models = SUPPORTED_MODELS.get("ollama", ["qwen3:8b"])
+            default_ollama = os.environ.get("OLLAMA_MODEL", "qwen3:8b")
 
             selected_model = st.selectbox(
                 "Model",

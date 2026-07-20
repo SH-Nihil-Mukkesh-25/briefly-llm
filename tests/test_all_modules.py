@@ -8,7 +8,9 @@ if hasattr(sys.stderr, 'reconfigure'):
     sys.stderr.reconfigure(encoding='utf-8')
 
 # Ensure root directory is in python path
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+# Use insert(0,...) so the project root takes priority over any conflicting
+# 'utils.py' file that may exist in site-packages (shadowing our utils/ package).
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 GREEN = "\033[92m"
 RED = "\033[91m"

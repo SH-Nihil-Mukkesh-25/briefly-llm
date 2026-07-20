@@ -16,7 +16,9 @@ if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8")
 
 # Ensure root directory is in python path so `import ingestion.*` works.
-sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+# Use insert(0,...) so the project root takes priority over any conflicting
+# 'utils.py' file that may exist in site-packages (shadowing our utils/ package).
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from embeddings.embedder import EventEmbedder
 from extraction.event_detector import EventDetector

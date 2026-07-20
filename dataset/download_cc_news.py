@@ -15,14 +15,14 @@ bypass the HuggingFace datasets library (avoiding xxhash DLL load blocks).
 
 Usage
 -----
-# 1 000 random English articles (default)
+# 100,000 random English articles (default)
 python dataset/download_cc_news.py
 
 # Custom count
-python dataset/download_cc_news.py --max_articles 2000
+python dataset/download_cc_news.py --max_articles 50000
 
 # Date-bounded slice (reproducible)
-python dataset/download_cc_news.py --max_articles 1000 --start_date 2019-01-01 --end_date 2020-12-31
+python dataset/download_cc_news.py --max_articles 100000 --start_date 2019-01-01 --end_date 2020-12-31
 
 # Force re-download even if file already exists
 python dataset/download_cc_news.py --force
@@ -90,7 +90,7 @@ def _domain_from_url(url: str) -> str:
 
 def download_cc_news(
     output_path: str = "dataset/cc_news.parquet",
-    max_articles: int = 1000,
+    max_articles: int = 100000,
     start_date: str | None = None,
     end_date: str | None = None,
     force: bool = False,
@@ -125,12 +125,37 @@ def download_cc_news(
 
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
 
-    # We download train shard 0 of vblagoje/cc_news. It contains ~140,000 articles.
-    parquet_url = "https://huggingface.co/api/datasets/vblagoje/cc_news/parquet/plain_text/train/0.parquet"
-    temp_download_path = output_path + ".tmp"
+    # Resolve the Parquet shard URL via the HuggingFace datasets-server API.
+    # The old /api/datasets/.../parquet/... endpoint no longer works (returns 404).
+    # We query the datasets-server to get the real URL, with a fallback.
+    _DS_SERVER_URL = (
+        "https://datasets-server.huggingface.co/parquet"
+        "?dataset=vblagoje%2Fcc_news&config=plain_text&split=train"
+    )
+    _FALLBACK_PARQUET_URL = (
+        "https://huggingface.co/datasets/vblagoje/cc_news/resolve/main"
+        "/data/train-00000-of-00001.parquet"
+    )
 
-    print(f"Downloading direct Parquet shard from HuggingFace to {temp_download_path} ...")
-    
+    parquet_url = None
+    try:
+        print("Resolving CC-News Parquet shard URL from HuggingFace datasets-server ...")
+        meta_resp = requests.get(_DS_SERVER_URL, timeout=20)
+        if meta_resp.status_code == 200:
+            meta = meta_resp.json()
+            parquet_files = meta.get("parquet_files", [])
+            if parquet_files:
+                parquet_url = parquet_files[0].get("url")
+                print(f"   Resolved shard URL: {parquet_url}")
+    except Exception as _e:
+        print(f"   datasets-server lookup failed ({_e}); using fallback URL.")
+
+    if not parquet_url:
+        parquet_url = _FALLBACK_PARQUET_URL
+        print(f"   Using fallback Parquet URL: {parquet_url}")
+
+    temp_download_path = output_path + ".tmp"
+    print(f"Downloading Parquet shard to {temp_download_path} ...")
     try:
         response = requests.get(parquet_url, stream=True)
         response.raise_for_status()
@@ -226,8 +251,8 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Output Parquet file path (default: dataset/cc_news.parquet).",
     )
     p.add_argument(
-        "--max_articles", type=int, default=1000,
-        help="Number of articles to collect (default: 1000).",
+        "--max_articles", type=int, default=100000,
+        help="Number of articles to collect (default: 100000).",
     )
     p.add_argument(
         "--start_date", type=str, default=None,

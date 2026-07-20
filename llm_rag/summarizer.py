@@ -176,7 +176,7 @@ class TemporalSummarizer:
         self,
         graph_json_path: str = "outputs/nx_temporal_event_graph.json",
         model_name: str = "minilm",
-        ollama_model: str = os.environ.get("OLLAMA_MODEL", "qwen3"),
+        ollama_model: str = os.environ.get("OLLAMA_MODEL", "qwen3:8b"),
         ollama_host: str = os.environ.get("OLLAMA_HOST", "http://localhost:11434"),
         top_k_seeds: int = 5,
         hop_depth: int = 2,

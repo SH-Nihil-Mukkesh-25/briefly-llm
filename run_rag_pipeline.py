@@ -359,8 +359,8 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--ollama_model",
         type=str,
-        default=os.environ.get("OLLAMA_MODEL", "qwen3"),
-        help="Ollama model tag (default: qwen3, or OLLAMA_MODEL env var).",
+        default=os.environ.get("OLLAMA_MODEL", "qwen3:8b"),
+        help="Ollama model tag (default: qwen3:8b, or OLLAMA_MODEL env var).",
     )
     parser.add_argument(
         "--ollama_host",

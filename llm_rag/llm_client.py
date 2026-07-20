@@ -69,7 +69,7 @@ except ImportError:
 # Default generation settings
 # ---------------------------------------------------------------------------
 
-_DEFAULT_MODEL = os.environ.get("OLLAMA_MODEL", "qwen3")
+_DEFAULT_MODEL = os.environ.get("OLLAMA_MODEL", "qwen3:8b")
 _DEFAULT_HOST  = os.environ.get("OLLAMA_HOST",  "http://localhost:11434")
 
 _DEFAULT_TEMPERATURE: float = 0.3

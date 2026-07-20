@@ -180,6 +180,7 @@ def create_llm_client(provider: str, **kwargs: Any) -> BaseLLMClient:
 
 SUPPORTED_MODELS: dict[str, list[str]] = {
     "ollama": [
+        "qwen3:8b",
         "qwen3",
         "llama3",
         "mistral",

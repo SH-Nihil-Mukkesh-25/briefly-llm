@@ -19,7 +19,7 @@ except ImportError:
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT_DIR not in sys.path:
-    sys.path.append(ROOT_DIR)
+    sys.path.insert(0, ROOT_DIR)
 
 from temporal_graph.neo4j_exporter import export_to_neo4j
 from temporal_graph.gnn_temporal_link_predictor import (

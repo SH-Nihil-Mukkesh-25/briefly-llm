@@ -195,7 +195,7 @@ def run_pipeline(
     max_events_in_prompt: int = 20,
     top_k_after_ranking: int = 15,
     llm_provider: str = "ollama",
-    llm_model: str = "qwen3",
+    llm_model: str = "qwen3:8b",
     llm_temperature: float = 0.3,
     llm_max_tokens: int = 4096,
     ollama_host: str = "http://localhost:11434",
