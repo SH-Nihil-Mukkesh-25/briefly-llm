@@ -89,7 +89,7 @@ class LocalDatasetProvider(BaseIngestionProvider):
         language: str = "English",
     ) -> None:
         self._path = path
-        self._max_records = max_records
+        self._max_records = max_records if (max_records is not None and max_records > 0) else None
         self._start_date = start_date
         self._end_date = end_date
         self._language = language

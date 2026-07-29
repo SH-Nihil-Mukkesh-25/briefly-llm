@@ -293,8 +293,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="End-to-end pipeline: ingest -> extract events -> write graph-ready JSONL."
     )
-    parser.add_argument("--max_records", type=int, default=5,
-        help="Maximum articles to process (default: 5).")
+    parser.add_argument("--max_records", type=int, default=0,
+        help="Maximum articles to process (default: 0 = all records).")
     parser.add_argument(
         "--query",
         type=str,
@@ -343,6 +343,9 @@ def main() -> None:
     if os.path.exists(PROCESSED_OUTPUT_PATH) and not args.force_rebuild_processed:
         print(f"Loading processed dataset from: {PROCESSED_OUTPUT_PATH}")
         processed_records = _read_jsonl(PROCESSED_OUTPUT_PATH)
+        if args.max_records > 0:
+            processed_records = processed_records[:args.max_records]
+        print(f"Loaded {len(processed_records)} articles for pipeline execution.")
         t_pre = time.time() - t0_pre
     else:
         # ---- Provider-based ingestion ----

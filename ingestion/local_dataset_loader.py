@@ -204,7 +204,7 @@ def load_local_dataset(
 
         articles.append(article)
 
-        if max_records is not None and len(articles) >= max_records:
+        if max_records is not None and max_records > 0 and len(articles) >= max_records:
             break
 
     print(

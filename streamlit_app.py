@@ -31,6 +31,11 @@ from __future__ import annotations
 import logging
 import os
 import sys
+import warnings
+
+warnings.filterwarnings("ignore")
+os.environ["TRANSFORMERS_VERBOSITY"] = "error"
+os.environ["TOKENIZERS_PARALLELISM"] = "false"
 
 # ── Ensure project root is importable ──
 _ROOT = os.path.dirname(os.path.abspath(__file__))
