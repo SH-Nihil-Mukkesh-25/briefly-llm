@@ -67,4 +67,4 @@ data/processed/*
 
 dataset/*
 !dataset/.gitkeep
-!dataset/download_cc_news.py
+!dataset/*.py
