@@ -76,6 +76,25 @@ _DEFAULT_TEMPERATURE: float = 0.3
 _DEFAULT_MAX_TOKENS:  int   = 4096
 
 
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+import re as _re
+
+def _strip_think_tags(text: str) -> str:
+    """
+    Remove qwen3 extended-thinking blocks (``<think>...</think>``) from
+    the model output and return only the final answer.
+
+    Older Ollama SDK versions may leak thinking content into
+    ``message.content`` even when ``think=False`` is requested.
+    """
+    # Strip complete <think>...</think> blocks (potentially multi-line)
+    cleaned = _re.sub(r"<think>.*?</think>", "", text, flags=_re.DOTALL)
+    return cleaned.strip()
+
+
 class OllamaClient(BaseLLMClient):
     """
     Thin wrapper around the ``ollama`` Python SDK.
@@ -169,6 +188,9 @@ class OllamaClient(BaseLLMClient):
                     "num_predict": self._max_output_tokens,
                     "num_ctx": 8192,
                 },
+                # Disable qwen3 extended-thinking mode so content is never empty.
+                # Older Ollama versions ignore unknown keys, so this is safe.
+                think=False,
             )
         except Exception as exc:
             raise RuntimeError(
@@ -246,7 +268,7 @@ class OllamaClient(BaseLLMClient):
         try:
             text = response.message.content
             if text:
-                return text.strip()
+                return _strip_think_tags(text)
         except AttributeError:
             pass
 
@@ -254,7 +276,7 @@ class OllamaClient(BaseLLMClient):
         try:
             text = response["message"]["content"]
             if text:
-                return text.strip()
+                return _strip_think_tags(text)
         except (KeyError, TypeError):
             pass
 

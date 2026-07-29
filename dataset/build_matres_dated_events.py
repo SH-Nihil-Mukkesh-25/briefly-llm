@@ -46,10 +46,11 @@ TEMPEVAL_REPO_DIR = WORK_DIR / "StructTempRel-EMNLP17"
 OUTPUT_FILE = WORK_DIR / "matres_dated_events.jsonl"
 
 # MATRES section definitions: (label, relative path inside MATRES repo)
+# Files live at the repo root — no subdirectory prefix needed.
 MATRES_SECTIONS = [
-    ("TimeBank",  "MATRES/timebank.txt"),
-    ("AQUAINT",   "MATRES/aquaint.txt"),
-    ("Platinum",  "MATRES/platinum.txt"),
+    ("TimeBank",  "timebank.txt"),
+    ("AQUAINT",   "aquaint.txt"),
+    ("Platinum",  "platinum.txt"),
 ]
 
 # ---------------------------------------------------------------------------
@@ -68,10 +69,28 @@ log = logging.getLogger(__name__)
 # Step 1 — Clone repositories (shallow, depth=1)
 # ---------------------------------------------------------------------------
 
+def _enable_longpaths_globally() -> None:
+    """Enable Git long-path support system-wide (safe no-op on non-Windows)."""
+    result = subprocess.run(
+        ["git", "config", "--global", "core.longpaths", "true"],
+        capture_output=True, text=True,
+    )
+    if result.returncode == 0:
+        log.info("git core.longpaths=true enabled globally.")
+    else:
+        log.warning("Could not set core.longpaths globally: %s", result.stderr.strip())
+
+
 def _git_clone(url: str, dest: Path) -> None:
-    """Shallow-clone *url* into *dest*.  Raises on git failure."""
+    """Shallow-clone *url* into *dest* with long-path support.  Raises on git failure."""
     dest.parent.mkdir(parents=True, exist_ok=True)
-    cmd = ["git", "clone", "--depth", "1", url, str(dest)]
+    # -c core.longpaths=true handles Windows 260-char MAX_PATH limit.
+    cmd = [
+        "git", "clone",
+        "-c", "core.longpaths=true",
+        "--depth", "1",
+        url, str(dest),
+    ]
     log.info("Cloning %s → %s", url, dest)
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode != 0:
@@ -83,19 +102,57 @@ def _git_clone(url: str, dest: Path) -> None:
     log.info("Clone complete: %s", dest)
 
 
+def _is_repo_healthy(path: Path) -> bool:
+    """
+    Return True if *path* is a complete, checked-out git repo.
+    A shallow clone that hit a checkout error leaves the worktree dirty;
+    `git status --porcelain` output (beyond untracked files) flags this.
+    We use a simpler heuristic: verify that `git rev-parse HEAD` succeeds
+    inside the directory, which fails for a corrupted/empty checkout.
+    """
+    result = subprocess.run(
+        ["git", "-C", str(path), "rev-parse", "HEAD"],
+        capture_output=True, text=True,
+    )
+    return result.returncode == 0
+
+
+def _remove_dir(path: Path) -> None:
+    """Recursively remove *path* using Python stdlib (no rmtree on read-only files)."""
+    import shutil
+    import stat
+
+    def _on_error(func, fpath, exc_info):
+        # On Windows .git objects are read-only — chmod and retry.
+        os.chmod(fpath, stat.S_IWRITE)
+        func(fpath)
+
+    shutil.rmtree(str(path), onerror=_on_error)
+    log.info("Removed incomplete clone: %s", path)
+
+
 def ensure_repos() -> None:
-    """Clone both repos if not already present."""
+    """Clone both repos if not already present (or wipe + re-clone if checkout is broken)."""
     WORK_DIR.mkdir(parents=True, exist_ok=True)
 
-    if MATRES_REPO_DIR.exists():
-        log.info("MATRES repo already present, skipping clone: %s", MATRES_REPO_DIR)
-    else:
-        _git_clone(MATRES_REPO_URL, MATRES_REPO_DIR)
+    # Enable long-path support before any clone attempt.
+    _enable_longpaths_globally()
 
-    if TEMPEVAL_REPO_DIR.exists():
-        log.info("TempEval3 repo already present, skipping clone: %s", TEMPEVAL_REPO_DIR)
-    else:
-        _git_clone(TEMPEVAL_REPO_URL, TEMPEVAL_REPO_DIR)
+    for label, repo_url, repo_dir in [
+        ("MATRES",     MATRES_REPO_URL,    MATRES_REPO_DIR),
+        ("TempEval3",  TEMPEVAL_REPO_URL,  TEMPEVAL_REPO_DIR),
+    ]:
+        if repo_dir.exists():
+            if _is_repo_healthy(repo_dir):
+                log.info("%s repo already present and healthy, skipping clone.", label)
+            else:
+                log.warning(
+                    "%s repo exists but checkout is broken — wiping and re-cloning.", label
+                )
+                _remove_dir(repo_dir)
+                _git_clone(repo_url, repo_dir)
+        else:
+            _git_clone(repo_url, repo_dir)
 
 
 # ---------------------------------------------------------------------------
@@ -357,12 +414,12 @@ def print_summary(all_rows: list[dict], date_index: dict[str, Optional[str]]) ->
         st = section_stats[sec]
         if st["pct_null"] > 20.0:
             print(
-                f"  ⚠  WARNING: Section '{sec}' has {st['pct_null']:.1f}% null dates "
-                f"({st['null']}/{st['total']}) — join coverage is weak for this section."
+                f"  [WARNING] Section '{sec}' has {st['pct_null']:.1f}% null dates "
+                f"({st['null']}/{st['total']}) -- join coverage is weak for this section."
             )
             warned = True
     if not warned:
-        print("  ✓  All sections have ≤20% null dates.")
+        print("  [OK] All sections have <=20% null dates.")
     print("=" * 60 + "\n")
 
 

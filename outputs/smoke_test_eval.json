@@ -1,0 +1,53 @@
+{
+  "event_detection": {
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0
+  },
+  "rouge": {
+    "rouge1": {
+      "precision": 0.1569,
+      "recall": 0.6667,
+      "f": 0.254
+    },
+    "rouge2": {
+      "precision": 0.0891,
+      "recall": 0.3913,
+      "f": 0.1452
+    },
+    "rougeL": {
+      "precision": 0.1176,
+      "recall": 0.5,
+      "f": 0.1905
+    }
+  },
+  "bertscore": {
+    "skipped": true
+  },
+  "token_f1": {
+    "precision": 0.20967741935483872,
+    "recall": 0.6190476190476191,
+    "f1": 0.3132530120481928
+  },
+  "event_f1": {
+    "precision": 0.0323,
+    "recall": 1.0,
+    "f1": 0.0625,
+    "matched_triggers": [
+      "cyclone",
+      "flood"
+    ],
+    "total_ref_triggers": 2
+  },
+  "graph": {
+    "node_accuracy": 1.0,
+    "edge_accuracy": 1.0,
+    "temporal_consistency": 1.0,
+    "graph_coverage": 1.0
+  },
+  "system": {
+    "response_time_sec": 35.1056,
+    "throughput_events_per_sec": 0.1139,
+    "scalability": {}
+  }
+}
