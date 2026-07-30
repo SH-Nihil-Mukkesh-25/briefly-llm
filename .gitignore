@@ -55,7 +55,7 @@ Thumbs.db
 huggingface/
 .huggingface/
 
-# ── Output Directories ─────────────────────────────────────────────────────────
+# ── Output & Data Files ────────────────────────────────────────────────────────
 outputs/*
 !outputs/.gitkeep
 
@@ -68,3 +68,11 @@ data/processed/*
 dataset/*
 !dataset/.gitkeep
 !dataset/*.py
+
+# ── Temporary Debug & Trace Scripts ──────────────────────────────────────────────
+trace_*.py
+runner_debug.py
+debug_runner.py
+run_and_log.py
+run_304.py
+*.log

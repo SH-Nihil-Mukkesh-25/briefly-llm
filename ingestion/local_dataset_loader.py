@@ -53,6 +53,12 @@ def _parse_date(date_str: str) -> Optional[datetime]:
     if not date_str:
         return None
     try:
+        if len(date_str) >= 8 and date_str[:8].isdigit():
+            y, m, d = int(date_str[:4]), int(date_str[4:6]), int(date_str[6:8])
+            return datetime(y, m, d, tzinfo=timezone.utc)
+    except Exception:
+        pass
+    try:
         from dateutil import parser as _dp
         dt = _dp.parse(date_str, default=datetime(2000, 1, 1))
         return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
@@ -82,14 +88,13 @@ def _row_to_article(row: dict) -> dict:
 
 def _load_parquet(path: str) -> list[dict]:
     try:
+        import pyarrow.parquet as pq
+        table = pq.read_table(path, use_threads=False)
+        return table.to_pandas().to_dict(orient="records")
+    except Exception:
         import pandas as pd
-    except ImportError:
-        raise ImportError(
-            "pandas and pyarrow are required to read Parquet files.\n"
-            "Run: pip install pandas pyarrow"
-        )
-    df = pd.read_parquet(path)
-    return df.to_dict(orient="records")
+        df = pd.read_parquet(path)
+        return df.to_dict(orient="records")
 
 
 def _load_jsonl(path: str) -> list[dict]:
@@ -174,8 +179,10 @@ def load_local_dataset(
         if start_date else None
     )
     dt_end = (
-        datetime.fromisoformat(end_date).replace(tzinfo=timezone.utc)
-        if end_date else None
+        datetime.fromisoformat(f"{end_date}T23:59:59").replace(tzinfo=timezone.utc)
+        if end_date and len(end_date) == 10 else (
+            datetime.fromisoformat(end_date).replace(tzinfo=timezone.utc) if end_date else None
+        )
     )
 
     lang_lower = language.lower() if language else None

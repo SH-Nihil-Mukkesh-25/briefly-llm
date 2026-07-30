@@ -2,8 +2,10 @@ import re
 
 try:
     import spacy
-    spacy.prefer_gpu()
-    _nlp = spacy.load("en_core_web_sm")
+    from utils.device import get_device
+    if get_device().type == "cuda":
+        spacy.prefer_gpu()
+    _nlp = spacy.load("en_core_web_sm", disable=["parser", "tagger", "attribute_ruler", "lemmatizer"])
     _SPACY_AVAILABLE = True
 except Exception:
     _nlp = None

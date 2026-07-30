@@ -11,9 +11,9 @@ except ImportError:
 
 # Reconfigure standard output streams to use UTF-8 to prevent encoding crashes on Windows
 if hasattr(sys.stdout, "reconfigure"):
-    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 if hasattr(sys.stderr, "reconfigure"):
-    sys.stderr.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 # Ensure root directory is in python path so `import ingestion.*` works.
 # Use insert(0,...) so the project root takes priority over any conflicting
@@ -31,6 +31,10 @@ from preprocessing.cleaner import TextCleaner
 from preprocessing.sentiment_analyzer import SentimentAnalyzer
 from preprocessing.timestamp_normalizer import TimestampNormalizer
 from preprocessing.tokenizer import SentenceTokenizer
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from ingestion.providers import BaseIngestionProvider
 
 
 RAW_OUTPUT_PATH = "data/raw/raw_articles.jsonl"
@@ -102,6 +106,7 @@ def _preprocess_articles(raw_articles: list[dict]) -> list[dict]:
 
     This is the single path for preprocessing — no duplicated logic.
     """
+    _ensure_parent_dirs()
     processed_records: list[dict] = []
 
     with open(RAW_OUTPUT_PATH, "w", encoding="utf-8") as raw_file, open(
@@ -119,10 +124,11 @@ def _preprocess_articles(raw_articles: list[dict]) -> list[dict]:
             language = article.get("language", "English")
 
             if not text:
-                print("❌ Empty text — skipping")
+                print("[SKIP] Empty text -- skipping")
                 continue
 
-            print(f"✅ {title[:60]}…" if len(title) > 60 else f"✅ {title}")
+            safe_title = title.encode("ascii", errors="replace").decode("ascii")
+            print(f"[OK] {safe_title[:60]}..." if len(safe_title) > 60 else f"[OK] {safe_title}")
 
             _write_jsonl_line(
                 raw_file,
@@ -169,105 +175,94 @@ def build_full_pipeline_records(processed_records: list[dict]) -> tuple[list[dic
 
     log_gpu_memory("Pipeline Start")
 
-    texts = [article.get("clean_text", "") or "" for article in processed_records]
-    titles = [article.get("title", "No Title") or "" for article in processed_records]
-
-    # 1) Pre-computed spaCy Docs (NER and TimeML)
-    print("Processing spaCy docs in batch...")
-    t0_spacy = time.time()
     from extraction.ner import _nlp, _SPACY_AVAILABLE
-    if _SPACY_AVAILABLE and _nlp is not None:
-        docs = list(_nlp.pipe(texts, batch_size=32))
-    else:
-        docs = [None] * len(texts)
-    t_spacy = time.time() - t0_spacy
-    t_detect += t_spacy
-    log_gpu_memory("After spaCy Batch")
 
-    # 2) Batch Sentiment Analysis
-    print("Processing Sentiment Analysis in batch...")
-    t0_sent = time.time()
-    sentiments = SentimentAnalyzer.analyze_batch(texts, batch_size=32)
-    t_sent = time.time() - t0_sent
-    t_detect += t_sent
-    log_gpu_memory("After Sentiment Batch")
-
-    # 3) Event triggers, Temporal expressions, Relations, Geocoding
-    print("Extracting event objects...")
-    t0_extract = time.time()
-
-    all_event_objects = []
-    event_object_to_record_idx = []
-    partial_records = []
-
-    for idx, article in enumerate(processed_records):
-        doc = docs[idx]
-        clean_text = texts[idx]
-
-        # Use pre-computed doc to bypass redundant spaCy runs
-        entities = NERExtractor.extract_entities(doc if doc is not None else clean_text)
-        events = EventDetector.detect_events(clean_text)
-        timeml_dates = TimeMLExtractor.extract(doc if doc is not None else clean_text)
-
-        event_objects = RelationExtractor.build_event_objects(events, entities)
-
-        # OSM Geocoding (cached / rate-limited API but has offline bypass)
-        for event_obj in event_objects:
-            locations = event_obj.get("locations", [])
-            event_obj["geo"] = GeoEnricher.enrich_locations(locations)
-
-        all_event_objects.extend(event_objects)
-        for _ in event_objects:
-            event_object_to_record_idx.append(idx)
-
-        partial_records.append({
-            "title": titles[idx],
-            "url": article.get("url", ""),
-            "source": article.get("source", ""),
-            "language": article.get("language", ""),
-            "published_raw": article.get("published", "") or "",
-            "published_iso": TimestampNormalizer.normalize(article.get("published", "")) if article.get("published") else "",
-            "sentences": article.get("sentences", []) or [],
-            "sentiment": sentiments[idx],
-            "entities": entities,
-            "timeml_dates": timeml_dates,
-            "event_objects": event_objects,
-        })
-
-    t_extract = time.time() - t0_extract
-    t_detect += t_extract
-
-    # 4) Batch FLAN-T5 Event Summarization
-    if all_event_objects:
-        print(f"Generating summaries for {len(all_event_objects)} event objects in batch...")
-        t0_summ = time.time()
-        summaries = FlanSummarizer.summarize_event_batch(all_event_objects, batch_size=64)
-        for event_obj, summary in zip(all_event_objects, summaries):
-            event_obj["summary"] = summary
-        t_summ = time.time() - t0_summ
-        t_detect += t_summ
-        log_gpu_memory("After Summarization Batch")
-
-    # 5) Batch Embeddings (MiniLM)
-    print("Generating embeddings in batch...")
-    t0_emb_gen = time.time()
-
-    title_embeddings = embedder.encode_batch(titles, batch_size=64)
-    context_embeddings_flat = embedder.encode_event_contexts(all_event_objects, batch_size=64)
-
-    record_to_context_embeddings = {i: [] for i in range(len(processed_records))}
-    for event_idx, record_idx in enumerate(event_object_to_record_idx):
-        record_to_context_embeddings[record_idx].append(context_embeddings_flat[event_idx])
-
-    t_emb_gen = time.time() - t0_emb_gen
-    t_embed += t_emb_gen
-    log_gpu_memory("After Embeddings Batch")
-
-    # Assemble full records
+    CHUNK_SIZE = 1000
+    n_total = len(processed_records)
     full_records = []
-    for idx, prec in enumerate(partial_records):
-        full_records.append(
-            {
+
+    for chunk_start in range(0, n_total, CHUNK_SIZE):
+        chunk_records = processed_records[chunk_start : chunk_start + CHUNK_SIZE]
+        chunk_end = min(chunk_start + CHUNK_SIZE, n_total)
+        print(f"\n--- [GPU Batch Chunk] Articles {chunk_start + 1}..{chunk_end} of {n_total} ---")
+
+        texts = [article.get("clean_text", "") or "" for article in chunk_records]
+        titles = [article.get("title", "No Title") or "" for article in chunk_records]
+
+        # 1) spaCy Docs for chunk
+        t0_spacy = time.time()
+        if _SPACY_AVAILABLE and _nlp is not None:
+            docs = list(_nlp.pipe(texts, batch_size=64))
+        else:
+            docs = [None] * len(texts)
+        t_detect += time.time() - t0_spacy
+
+        # 2) Sentiment Analysis for chunk
+        t0_sent = time.time()
+        sentiments = SentimentAnalyzer.analyze_batch(texts, batch_size=64)
+        t_detect += time.time() - t0_sent
+
+        # 3) Event triggers, Temporal expressions, Relations, Geocoding
+        t0_extract = time.time()
+        chunk_event_objects = []
+        chunk_event_obj_to_rec = []
+        chunk_partials = []
+
+        for idx, article in enumerate(chunk_records):
+            doc = docs[idx]
+            clean_text = texts[idx]
+
+            entities = NERExtractor.extract_entities(doc if doc is not None else clean_text)
+            events = EventDetector.detect_events(clean_text)
+            timeml_dates = TimeMLExtractor.extract(doc if doc is not None else clean_text)
+
+            event_objects = RelationExtractor.build_event_objects(events, entities)
+            for event_obj in event_objects:
+                locations = event_obj.get("locations", [])
+                event_obj["geo"] = GeoEnricher.enrich_locations(locations)
+
+            chunk_event_objects.extend(event_objects)
+            for _ in event_objects:
+                chunk_event_obj_to_rec.append(idx)
+
+            chunk_partials.append({
+                "title": titles[idx],
+                "url": article.get("url", ""),
+                "source": article.get("source", ""),
+                "language": article.get("language", ""),
+                "published_raw": article.get("published", "") or "",
+                "published_iso": TimestampNormalizer.normalize(article.get("published", "")) if article.get("published") else "",
+                "sentences": article.get("sentences", []) or [],
+                "sentiment": sentiments[idx],
+                "entities": entities,
+                "timeml_dates": timeml_dates,
+                "event_objects": event_objects,
+            })
+
+        t_detect += time.time() - t0_extract
+
+        # 4) FLAN-T5 Event Summarization for chunk
+        if chunk_event_objects:
+            t0_summ = time.time()
+            summaries = FlanSummarizer.summarize_event_batch(chunk_event_objects, batch_size=64)
+            for event_obj, summary in zip(chunk_event_objects, summaries):
+                event_obj["summary"] = summary
+            t_detect += time.time() - t0_summ
+
+        # 5) MiniLM Embeddings for chunk
+        t0_emb_gen = time.time()
+        title_embeddings = embedder.encode_batch(titles, batch_size=64)
+        context_embeddings_flat = embedder.encode_event_contexts(chunk_event_objects, batch_size=64)
+
+        record_to_context_embeddings = {i: [] for i in range(len(chunk_records))}
+        for event_idx, record_idx in enumerate(chunk_event_obj_to_rec):
+            record_to_context_embeddings[record_idx].append(context_embeddings_flat[event_idx])
+
+        t_embed += time.time() - t0_emb_gen
+
+        # Assemble full records for chunk
+        for idx, prec in enumerate(chunk_partials):
+            full_records.append({
                 "title": prec["title"],
                 "url": prec["url"],
                 "source": prec["source"],
@@ -281,11 +276,11 @@ def build_full_pipeline_records(processed_records: list[dict]) -> tuple[list[dic
                 "event_objects": prec["event_objects"],
                 "title_embedding": title_embeddings[idx],
                 "context_embeddings": record_to_context_embeddings[idx],
-            }
-        )
+            })
+
+        log_gpu_memory(f"After Chunk {chunk_end}/{n_total}")
 
     log_gpu_memory("Pipeline End")
-
     return full_records, t_detect, t_embed
 
 

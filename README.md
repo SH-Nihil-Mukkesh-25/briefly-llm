@@ -264,3 +264,8 @@ Output sample:
   }
 }
 ```
+
+
+
+# Run full pipeline uncapped on all 61,403 articles
+python run_2month_pipeline.py

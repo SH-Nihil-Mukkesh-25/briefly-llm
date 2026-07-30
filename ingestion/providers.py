@@ -168,13 +168,13 @@ class GDELTIngestionProvider(BaseIngestionProvider):
 
             text = a.get("text", "")
             if text:
-                print(f"Article {idx}: ✅ Using cached text")
+                print(f"Article {idx}: [OK] Using cached text")
             else:
                 text = extract_article(url) or ""
                 if text:
-                    print(f"Article {idx}: ✅ Extraction success")
+                    print(f"Article {idx}: [OK] Extraction success")
                 else:
-                    print(f"Article {idx}: ❌ Extraction failed — skipping")
+                    print(f"Article {idx}: [SKIP] Extraction failed -- skipping")
                     continue
 
             articles.append(

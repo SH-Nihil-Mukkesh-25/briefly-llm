@@ -1,6 +1,5 @@
 import torch
 from transformers import AutoTokenizer, AutoModel
-from sentence_transformers import SentenceTransformer
 
 
 def _mean_pool(model_output, attention_mask):
@@ -15,12 +14,8 @@ def _mean_pool(model_output, attention_mask):
     )
 
 
-# Model registry
-_SENTENCE_TRANSFORMER_MODELS = {
-    "minilm": "all-MiniLM-L6-v2",
-}
-
 _HF_MODELS = {
+    "minilm": "sentence-transformers/all-MiniLM-L6-v2",
     "distilbert": "distilbert-base-uncased",
     "tinybert": "huawei-noah/TinyBERT_General_4L_312D",
     "mobilebert": "google/mobilebert-uncased",
@@ -30,7 +25,7 @@ _HF_MODELS = {
 class EventEmbedder:
     """
     Unified embedding backend supporting:
-      - minilm      : all-MiniLM-L6-v2 (default, 384-dim)
+      - minilm      : sentence-transformers/all-MiniLM-L6-v2 (default, 384-dim)
       - distilbert  : distilbert-base-uncased (768-dim)
       - tinybert    : TinyBERT_General_4L_312D (312-dim)
       - mobilebert  : google/mobilebert-uncased (512-dim)
@@ -45,14 +40,7 @@ class EventEmbedder:
         from utils.device import get_device
         device = get_device()
 
-        if self.model_name in _SENTENCE_TRANSFORMER_MODELS:
-            self._backend = "sbert"
-            self._model = SentenceTransformer(
-                _SENTENCE_TRANSFORMER_MODELS[self.model_name],
-                device=str(device)
-            )
-
-        elif self.model_name in _HF_MODELS:
+        if self.model_name in _HF_MODELS:
             self._backend = "hf"
             hf_id = _HF_MODELS[self.model_name]
             self._tokenizer = AutoTokenizer.from_pretrained(hf_id)
@@ -62,7 +50,7 @@ class EventEmbedder:
         else:
             raise ValueError(
                 f"Unknown model '{model_name}'. "
-                f"Choose from: {list(_SENTENCE_TRANSFORMER_MODELS) + list(_HF_MODELS)}"
+                f"Choose from: {list(_HF_MODELS)}"
             )
 
     def encode(self, text: str) -> list:

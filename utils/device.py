@@ -13,23 +13,37 @@ _DEVICE_INITIALIZED = False
 
 def get_device() -> torch.device:
     """
-    Returns torch.device("cuda") if CUDA is available, otherwise torch.device("cpu").
+    Returns torch.device("cuda") if CUDA is available and functional,
+    otherwise falls back to torch.device("cpu").
     Prints GPU detection status once on first call.
     """
     global _DEVICE_INITIALIZED
     
     cuda_available = torch.cuda.is_available()
-    device = torch.device("cuda" if cuda_available else "cpu")
+    cuda_functional = False
+    
+    if cuda_available:
+        try:
+            test_tensor = torch.zeros(1, device="cuda")
+            _ = test_tensor + 1
+            cuda_functional = True
+        except Exception as err:
+            cuda_functional = False
+
+    device = torch.device("cuda" if cuda_functional else "cpu")
     
     if not _DEVICE_INITIALIZED:
         gpu_name = torch.cuda.get_device_name(0) if cuda_available else "N/A"
         cuda_version = torch.version.cuda if cuda_available else "N/A"
         
         print("\n" + "-" * 32)
-        print(f"CUDA Available : {cuda_available}")
-        print(f"GPU Name       : {gpu_name}")
-        print(f"PyTorch CUDA   : {cuda_version}")
-        print(f"Using Device   : {device.type}")
+        print(f"CUDA Available   : {cuda_available}")
+        print(f"CUDA Functional  : {cuda_functional}")
+        print(f"GPU Name         : {gpu_name}")
+        print(f"PyTorch CUDA     : {cuda_version}")
+        print(f"Using Device     : {device.type}")
+        if cuda_available and not cuda_functional:
+            print("Note: GPU detected but current PyTorch build does not support this GPU architecture (sm_120). Defaulting to CPU.")
         print("-" * 32 + "\n")
         
         _DEVICE_INITIALIZED = True

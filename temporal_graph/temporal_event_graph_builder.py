@@ -201,7 +201,9 @@ def build_temporal_event_graph(
     # Sort by time so we only consider near-future events.
     indexed.sort(key=lambda x: x[1])  # (event_i, dt)
 
+    max_temporal_edges_per_node = 10
     for a_pos, (a_i, a_dt) in enumerate(indexed):
+        edges_added = 0
         for b_pos in range(a_pos + 1, len(indexed)):
             b_i, b_dt = indexed[b_pos]
             dt_delta = (b_dt - a_dt).total_seconds()
@@ -216,40 +218,48 @@ def build_temporal_event_graph(
             # BEFORE and AFTER as explicit directed relations.
             G.add_edge(u, v, rel="BEFORE")
             G.add_edge(v, u, rel="AFTER")
+            edges_added += 1
+            if edges_added >= max_temporal_edges_per_node:
+                break
 
     # --- Similarity edges (SIMILAR) ---
     # Only use events that have embeddings.
     emb_indices = [i for i, e in enumerate(event_embeddings) if e is not None and len(e) > 0]
     if len(emb_indices) >= 2:
         emb_matrix = np.asarray([event_embeddings[i] for i in emb_indices], dtype=np.float32)
+        # Normalize rows once for fast dot-product cosine similarity
+        norms = np.linalg.norm(emb_matrix, axis=1, keepdims=True)
+        norms[norms == 0] = 1e-9
+        norm_matrix = emb_matrix / norms
 
-        # cosine_similarity returns an NxN matrix.
-        sim = cosine_similarity(emb_matrix)
+        # Chunked batch matrix multiplication to avoid allocating massive N x N matrix in RAM
+        batch_size = 1000
+        n_embeddings = len(emb_indices)
+        for b_start in range(0, n_embeddings, batch_size):
+            b_end = min(b_start + batch_size, n_embeddings)
+            # Dot product of batch (B x D) with transposed full matrix (D x N) -> (B x N)
+            sub_sims = np.dot(norm_matrix[b_start:b_end], norm_matrix.T)
 
-        for ii, i in enumerate(emb_indices):
-            # Get top-k similar events for this event.
-            sims = sim[ii]
-            # argsort descending
-            sorted_j = np.argsort(-sims)
+            for local_idx, ii in enumerate(range(b_start, b_end)):
+                i = emb_indices[ii]
+                sims = sub_sims[local_idx]
+                sorted_j = np.argsort(-sims)
 
-            added = 0
-            for jj in sorted_j:
-                if jj == ii:
-                    continue
-                s_val = float(sims[jj])
-                if math.isnan(s_val):
-                    continue
-                if s_val < similarity_threshold:
-                    break
+                added = 0
+                for jj in sorted_j:
+                    if jj == ii:
+                        continue
+                    s_val = float(sims[jj])
+                    if math.isnan(s_val) or s_val < similarity_threshold:
+                        break
 
-                j = emb_indices[jj]
-                u = event_nodes[i].node_id
-                v = event_nodes[j].node_id
-                # Add both directions; for MultiDiGraph we keep unique keys by using attr values.
-                G.add_edge(u, v, rel="SIMILAR", weight=s_val)
-                added += 1
-                if added >= similarity_top_k:
-                    break
+                    j = emb_indices[jj]
+                    u = event_nodes[i].node_id
+                    v = event_nodes[j].node_id
+                    G.add_edge(u, v, rel="SIMILAR", weight=s_val)
+                    added += 1
+                    if added >= similarity_top_k:
+                        break
 
     return G
 
